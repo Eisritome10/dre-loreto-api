@@ -7,9 +7,13 @@ import { UsuarioActual } from '../../common/auth.types';
 import { LimiteFallos } from '../../common/limite-fallos';
 import { AuthService } from './auth.service';
 
-/** Hasta 5 contraseñas malas por IP y correo cada 15 min; y 50 por IP en total. */
+/**
+ * Hasta 5 contraseñas malas por IP y correo cada 15 min (protege una cuenta concreta).
+ * El tope por IP es alto (200) para frenar el ataque masivo sin bloquear a una oficina
+ * entera que sale a internet con una misma IP pública.
+ */
 const limitePorCuenta = new LimiteFallos(5, 15 * 60_000);
-const limitePorIp = new LimiteFallos(50, 15 * 60_000);
+const limitePorIp = new LimiteFallos(200, 15 * 60_000);
 const MENSAJE_BLOQUEO = 'Demasiados intentos fallidos. Espere 15 minutos e intente de nuevo.';
 
 class LoginDto {
