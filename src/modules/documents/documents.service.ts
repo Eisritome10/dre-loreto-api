@@ -43,7 +43,8 @@ import {
   parseFecha,
   semaforo,
   siguienteCorrelativo,
-  sumarDias,
+  diasHabilesEntre,
+  sumarDiasHabiles,
 } from './documents.util';
 
 
@@ -92,6 +93,12 @@ export class DocumentsService {
     private readonly audit: AuditService,
     private readonly notif: NotificationsService,
   ) {}
+
+  /** Fechas AAAA-MM-DD de los feriados: no cuentan para los plazos en días hábiles. */
+  async feriadosSet(cliente: Pick<PrismaService, 'feriado'> = this.prisma): Promise<Set<string>> {
+    const filas = await cliente.feriado.findMany({ select: { fecha: true } });
+    return new Set(filas.map((f) => f.fecha.toISOString().slice(0, 10)));
+  }
 
   /** Genera un código de seguimiento que no exista todavía. */
   private async codigoLibre(tx: Prisma.TransactionClient): Promise<string> {
@@ -257,6 +264,7 @@ export class DocumentsService {
       }
     }
 
+    const feriados = await this.feriadosSet();
     const creado = await this.prisma.$transaction(async (tx) => {
       const numeroRegistro = await siguienteCorrelativo(tx, claveRegistro(d.origen, areaId, anio));
       let numeroDocumento = d.numeroDocumento?.trim() || null;
@@ -316,7 +324,7 @@ export class DocumentsService {
             indicaciones: d.indicaciones?.trim() || null,
             dispuestoPor: d.dispuestoPor?.trim() || null,
             oficioReferencia: d.oficioReferencia?.trim() || null,
-            fechaLimite: sumarDias(hoyLima(), plazo),
+            fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
           },
         });
         await this.audit.registrar(
@@ -394,6 +402,7 @@ export class DocumentsService {
     const destinoTexto = [destinoPersona, destinoArea?.codigo].filter(Boolean).join(' · ');
     const primeraDerivacion = doc.estado === EstadoDocumento.REGISTRADO;
     const plazo = d.plazoDias ?? 3;
+    const feriados = await this.feriadosSet();
     await this.prisma.$transaction(async (tx) => {
       // Quien pasa el documento a otra persona termina su propia parte: la derivación que tenía abierta
       // (dirigida a él o a su oficina) queda atendida, para que el documento no quede "colgado" en la oficina anterior.
@@ -418,7 +427,7 @@ export class DocumentsService {
           indicaciones: d.indicaciones?.trim() || null,
           dispuestoPor: d.dispuestoPor?.trim() || null,
           oficioReferencia: d.oficioReferencia?.trim() || null,
-          fechaLimite: sumarDias(hoyLima(), plazo),
+          fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
         },
       });
       await tx.documento.update({
@@ -463,6 +472,7 @@ export class DocumentsService {
     if (areas.length !== ids.length) throw new BadRequestException('Alguna oficina del circuito no existe o está inactiva');
     const plazo = d.plazoDias ?? 3;
     const base = hoyLima();
+    const feriados = await this.feriadosSet();
     await this.prisma.$transaction(async (tx) => {
       for (const [i, paso] of d.pasos.entries()) {
         await tx.derivacion.create({
@@ -478,7 +488,7 @@ export class DocumentsService {
             indicaciones: d.indicaciones?.trim() || 'Visto bueno',
             dispuestoPor: d.dispuestoPor?.trim() || null,
             oficioReferencia: d.oficioReferencia?.trim() || null,
-            fechaLimite: sumarDias(base, plazo),
+            fechaLimite: sumarDiasHabiles(base, plazo, feriados),
           },
         });
       }
@@ -498,10 +508,11 @@ export class DocumentsService {
       orderBy: { orden: 'asc' },
     });
     if (!siguiente) return false;
-    const duracion = siguiente.fechaLimite ? Math.max(0, Math.round((siguiente.fechaLimite.getTime() - parseFecha(siguiente.fecha).getTime()) / 86400000)) : 3;
+    const feriados = await this.feriadosSet(tx);
+    const duracion = siguiente.fechaLimite ? diasHabilesEntre(parseFecha(siguiente.fecha), siguiente.fechaLimite, feriados) : 3;
     await tx.derivacion.update({
       where: { id: siguiente.id },
-      data: { estado: EstadoDerivacion.PENDIENTE, fecha: new Date(), fechaLimite: sumarDias(hoyLima(), duracion) },
+      data: { estado: EstadoDerivacion.PENDIENTE, fecha: new Date(), fechaLimite: sumarDiasHabiles(hoyLima(), duracion, feriados) },
     });
     await tx.documento.update({ where: { id: documentoId }, data: { estado: EstadoDocumento.DERIVADO, responsableId: siguiente.aUsuarioId ?? null } });
     await this.audit.registrar({ usuarioId, accion: 'PASO_ACTIVADO', entidad: 'Documento', entidadId: documentoId, detalle: { orden: siguiente.orden, aAreaId: siguiente.aAreaId } }, tx);

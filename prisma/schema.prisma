@@ -116,6 +116,16 @@ model TipoDocumento {
 }
 
 /// Contador atómico. Clave: REG:<origen>:<areaId>:<anio> o DOC:<tipoId>:<areaId>:<anio>
+/// Feriados que no cuentan como días hábiles para los plazos (sábados y domingos ya se excluyen)
+model Feriado {
+  id          String   @id @default(uuid())
+  fecha       DateTime @unique @db.Date
+  descripcion String
+  creadoEn    DateTime @default(now())
+
+  @@map("feriados")
+}
+
 model Correlativo {
   clave  String @id
   ultimo Int    @default(0)

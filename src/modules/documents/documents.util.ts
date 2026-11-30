@@ -17,6 +17,34 @@ export function sumarDias(base: Date, dias: number): Date {
   return new Date(base.getTime() + dias * 24 * 3600 * 1000);
 }
 
+const DIA_MS = 24 * 3600 * 1000;
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Día hábil: no es sábado, domingo ni feriado. `feriados` son fechas AAAA-MM-DD. */
+export function esHabil(d: Date, feriados: Set<string>): boolean {
+  const dia = d.getUTCDay();
+  return dia !== 0 && dia !== 6 && !feriados.has(iso(d));
+}
+
+/** Fecha que queda tras `dias` días hábiles desde `base` (sin contar `base`). */
+export function sumarDiasHabiles(base: Date, dias: number, feriados: Set<string>): Date {
+  let d = new Date(base.getTime());
+  for (let n = 0; n < dias; ) {
+    d = new Date(d.getTime() + DIA_MS);
+    if (esHabil(d, feriados)) n++;
+  }
+  return d;
+}
+
+/** Cantidad de días hábiles después de `desde` hasta `hasta` (inclusive). */
+export function diasHabilesEntre(desde: Date, hasta: Date, feriados: Set<string>): number {
+  let n = 0;
+  for (let d = new Date(desde.getTime() + DIA_MS); d.getTime() <= hasta.getTime(); d = new Date(d.getTime() + DIA_MS)) {
+    if (esHabil(d, feriados)) n++;
+  }
+  return n;
+}
+
 /**
  * Incrementa y devuelve un contador de forma atómica (INSERT ... ON CONFLICT).
  * Dos usuarios que piden número al mismo tiempo nunca reciben el mismo.

@@ -13,6 +13,7 @@ import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { PublicModule } from './modules/public/public.module';
 import { NumeracionModule } from './modules/numeracion/numeracion.module';
+import { FeriadosModule } from './modules/feriados/feriados.module';
 import { JwtAuthGuard, RolesGuard } from './common/guards';
 
 function validateEnv(env: Record<string, unknown>) {
@@ -37,6 +38,7 @@ function validateEnv(env: Record<string, unknown>) {
     DashboardModule,
     PublicModule,
     NumeracionModule,
+    FeriadosModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
