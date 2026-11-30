@@ -24,6 +24,8 @@ export class CrearDocumentoDto {
   @IsOptional() @IsString() numeroExpediente?: string;
   @IsOptional() @IsString() proveido?: string;
   @IsOptional() @IsString() observacion?: string;
+  /** Persona que firma el documento emitido. */
+  @IsOptional() @IsString() firmadoPor?: string;
   @IsOptional() @IsEnum(PrioridadDocumento) prioridad?: PrioridadDocumento;
   /** Contacto para avisar al usuario externo cuando su trámite avance. */
   /** Vacío = quitar el dato de contacto. */
@@ -51,6 +53,8 @@ export class ActualizarDocumentoDto {
   @IsOptional() @IsString() numeroExpediente?: string;
   @IsOptional() @IsString() proveido?: string;
   @IsOptional() @IsString() observacion?: string;
+  /** Persona que firma el documento emitido. */
+  @IsOptional() @IsString() firmadoPor?: string;
   @IsOptional() @IsEnum(PrioridadDocumento) prioridad?: PrioridadDocumento;
   /** Vacío = quitar el dato de contacto. */
   @ValidateIf((_, v) => !!v) @IsEmail({}, { message: 'El correo de contacto no es válido' }) correoContacto?: string;

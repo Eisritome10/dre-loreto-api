@@ -167,6 +167,8 @@ model Documento {
   entregadoA        String?
   /// Oficio de respuesta: el documento al que responde (vínculo entre el expediente y su respuesta)
   respondeAId       String?
+  /// Persona que firma el documento emitido (se muestra en el documento y en el registro)
+  firmadoPor        String?
   respondeA         Documento?  @relation("RespuestaA", fields: [respondeAId], references: [id])
   respuestas        Documento[] @relation("RespuestaA")
 

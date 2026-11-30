@@ -286,6 +286,7 @@ export class DocumentsService {
           destinatario: d.destinatario?.trim() || null,
           asunto: d.asunto.trim(),
           referencia: d.referencia?.trim() || null,
+          firmadoPor: d.firmadoPor?.trim() || null,
           respondeAId: d.respondeAId ?? null,
           registroExterno: d.registroExterno?.trim() || null,
           numeroExpediente,
@@ -342,7 +343,7 @@ export class DocumentsService {
     const data: Prisma.DocumentoUpdateInput = {};
     const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
     const limpiar = (v?: string) => (v === undefined ? undefined : v.trim() || null);
-    const campos = ['numeroDocumento', 'remitente', 'destinatario', 'referencia', 'registroExterno', 'numeroExpediente', 'proveido', 'observacion', 'correoContacto', 'telefonoContacto'] as const;
+    const campos = ['numeroDocumento', 'remitente', 'destinatario', 'referencia', 'registroExterno', 'numeroExpediente', 'proveido', 'observacion', 'firmadoPor', 'correoContacto', 'telefonoContacto'] as const;
     for (const c of campos) {
       const nuevo = limpiar(d[c]);
       if (nuevo !== undefined && nuevo !== doc[c]) {
