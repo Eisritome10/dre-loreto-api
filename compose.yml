@@ -66,16 +66,16 @@ services:
       PORT: 3000
       CORS_ORIGIN: http://localhost:5174,http://localhost:8080
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dre_loreto
-      JWT_SECRET: ${JWT_SECRET:-cambia-este-secreto-local-de-al-menos-32-caracteres}
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en el archivo .env (mínimo 32 caracteres)}
       JWT_EXPIRES_IN: 8h
       UPLOADS_DIR: /app/uploads
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
       PUBLIC_CONSULTA_URL: http://localhost:8080/consulta
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@drel.local}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin2026!Local}
-      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
-      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-Demo2026!Local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Defina SEED_ADMIN_PASSWORD en el archivo .env}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
     ports:
       - "3000:3000"
     volumes:
