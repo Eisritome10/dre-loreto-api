@@ -18,6 +18,8 @@ export class CrearDocumentoDto {
   @IsOptional() @IsString() destinatario?: string;
   @IsString() @MinLength(3, { message: 'El asunto es obligatorio' }) asunto: string;
   @IsOptional() @IsString() referencia?: string;
+  /** Oficio al que responde este documento (se vincula con el expediente original). */
+  @IsOptional() @IsString() respondeAId?: string;
   @IsOptional() @IsString() registroExterno?: string;
   @IsOptional() @IsString() numeroExpediente?: string;
   @IsOptional() @IsString() proveido?: string;

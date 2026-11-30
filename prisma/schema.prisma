@@ -165,6 +165,10 @@ model Documento {
   /// Entrega al ciudadano en mesa de partes: cuándo y a quién (nombre de quien recoge)
   entregadoEn       DateTime?
   entregadoA        String?
+  /// Oficio de respuesta: el documento al que responde (vínculo entre el expediente y su respuesta)
+  respondeAId       String?
+  respondeA         Documento?  @relation("RespuestaA", fields: [respondeAId], references: [id])
+  respuestas        Documento[] @relation("RespuestaA")
 
   estado          EstadoDocumento    @default(REGISTRADO)
   prioridad       PrioridadDocumento @default(NORMAL)
@@ -188,6 +192,7 @@ model Documento {
   @@unique([tipoDocumentoId, areaId, anio, correlativo])
   @@unique([origenImportacion])
   @@index([fechaIngreso])
+  @@index([respondeAId])
   @@index([estado])
   @@index([numeroExpediente])
   @@index([responsableId])

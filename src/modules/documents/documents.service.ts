@@ -47,6 +47,8 @@ import {
 } from './documents.util';
 
 
+const resumenVinculo = { id: true, anio: true, numeroRegistro: true, numeroDocumento: true, asunto: true, origen: true, estado: true } as const;
+
 const incluirLista = {
   tipoDocumento: { select: { id: true, codigo: true, nombre: true, prefijo: true, numeraAlFirmar: true, generaNumeracion: true } },
   area: { select: { id: true, codigo: true, nombre: true } },
@@ -193,6 +195,9 @@ export class DocumentsService {
       ...doc,
       derivaciones: doc.derivaciones.map((d) => ({ ...d, semaforo: semaforo(d.fechaLimite, d.estado) })),
       historial,
+      /** Documento al que responde este oficio, y oficios que respondieron a este (solo los que el usuario puede ver). */
+      respondeA: doc.respondeAId ? await this.prisma.documento.findFirst({ where: { AND: [{ id: doc.respondeAId }, this.alcance(u)] }, select: resumenVinculo }) : null,
+      respuestas: await this.prisma.documento.findMany({ where: { AND: [{ respondeAId: id }, this.alcance(u)] }, select: resumenVinculo, orderBy: { numeroRegistro: 'asc' } }),
       ubicacionActual: ubicacionActual({
         ...doc,
         derivaciones: abierta ? [{ estado: abierta.estado, aArea: abierta.aArea, aUsuario: abierta.aUsuario }] : [],
@@ -221,6 +226,8 @@ export class DocumentsService {
     ]);
     if (!area) throw new BadRequestException('El área indicada no existe');
     if (!tipo || !tipo.activo) throw new BadRequestException('El tipo de documento no es válido');
+    // Solo se puede responder a un documento que el usuario puede ver
+    if (d.respondeAId) await this.visible(u, d.respondeAId);
     if (d.origen === OrigenDocumento.EXTERNO && !d.remitente?.trim()) throw new BadRequestException('Indique el remitente');
     if (d.origen === OrigenDocumento.EMITIDO && !d.destinatario?.trim()) throw new BadRequestException('Indique el destinatario');
     if (u.rol === RolUsuario.MESA_PARTES && !d.derivarAAreaId) throw new BadRequestException('Indique la oficina a la que se deriva el documento');
@@ -279,6 +286,7 @@ export class DocumentsService {
           destinatario: d.destinatario?.trim() || null,
           asunto: d.asunto.trim(),
           referencia: d.referencia?.trim() || null,
+          respondeAId: d.respondeAId ?? null,
           registroExterno: d.registroExterno?.trim() || null,
           numeroExpediente,
           proveido: d.proveido?.trim() || null,
