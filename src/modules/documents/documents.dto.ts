@@ -86,7 +86,7 @@ export class DerivarDto {
   @IsOptional() @IsString() dispuestoPor?: string;
   /** Oficio que formaliza la derivación. */
   @IsOptional() @IsString() oficioReferencia?: string;
-  /** Días calendario para atender. Por defecto 3. */
+  /** Días hábiles para atender (sin sábados, domingos ni feriados). Por defecto 3. */
   @IsOptional() @IsInt() @Min(0) @Max(60) plazoDias?: number;
 }
 
