@@ -12,11 +12,21 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsuarioActual } from '../../common/auth.types';
 import {
+  ABIERTAS,
+  ESTADOS_CERRADOS,
+  PENDIENTES_O_ESPERA,
+  puedeMarcarseListo,
+  ROLES_CIERRE,
+  ROLES_GESTION,
+  tomaDerivacionesDeOficina,
+} from './documents.rules';
+import {
   ActualizarDocumentoDto,
   CircuitoDto,
   CrearDocumentoDto,
   DerivarDto,
   ListarDocumentosQuery,
+  ReabrirDto,
 } from './documents.dto';
 import {
   claveDocumento,
@@ -32,13 +42,6 @@ import {
   sumarDias,
 } from './documents.util';
 
-/** Registran, derivan y anulan. Mesa de Partes solo registra y deriva los documentos externos. */
-const ROLES_GESTION: RolUsuario[] = [RolUsuario.ADMIN, RolUsuario.SECRETARIA, RolUsuario.DIRECTOR, RolUsuario.MESA_PARTES];
-/** Además archivan, numeran al firmar y arman circuitos de vistos buenos. */
-const ROLES_CIERRE: RolUsuario[] = [RolUsuario.ADMIN, RolUsuario.SECRETARIA, RolUsuario.DIRECTOR];
-const ESTADOS_CERRADOS: EstadoDocumento[] = [EstadoDocumento.ANULADO, EstadoDocumento.ARCHIVADO];
-const ABIERTAS: EstadoDerivacion[] = [EstadoDerivacion.PENDIENTE, EstadoDerivacion.RECIBIDA];
-const PENDIENTES_O_ESPERA: EstadoDerivacion[] = [...ABIERTAS, EstadoDerivacion.EN_ESPERA];
 
 const incluirLista = {
   tipoDocumento: { select: { id: true, codigo: true, nombre: true, prefijo: true, numeraAlFirmar: true, generaNumeracion: true } },
@@ -321,6 +324,9 @@ export class DocumentsService {
     if (u.rol === RolUsuario.ESPECIALISTA && doc.creadoPorId !== u.id && doc.responsableId !== u.id) {
       throw new ForbiddenException('Solo puede modificar documentos suyos');
     }
+    if (d.numeroDocumento !== undefined && d.numeroDocumento.trim() !== (doc.numeroDocumento ?? '') && (doc.correlativo !== null || doc.numeradoEn)) {
+      throw new BadRequestException('El número de este documento ya fue asignado y no se modifica. Para corregirlo, anule el documento y registre otro.');
+    }
     const data: Prisma.DocumentoUpdateInput = {};
     const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
     const limpiar = (v?: string) => (v === undefined ? undefined : v.trim() || null);
@@ -382,7 +388,7 @@ export class DocumentsService {
         documentoId: id,
         estado: { in: ABIERTAS },
         esVistoBueno: false,
-        OR: [{ aUsuarioId: u.id }, ...(u.areaId ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
+        OR: [{ aUsuarioId: u.id }, ...(u.areaId && tomaDerivacionesDeOficina(u.rol) ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
       };
       await tx.derivacion.updateMany({ where: { ...propias, fechaRecepcion: null }, data: { fechaRecepcion: new Date() } });
       await tx.derivacion.updateMany({
@@ -494,7 +500,8 @@ export class DocumentsService {
     const items = await this.prisma.derivacion.findMany({
       where: {
         estado: { in: ABIERTAS },
-        OR: [{ aUsuarioId: u.id }, ...(u.areaId ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
+        // Lo dirigido a una oficina sin persona lo toma la secretaría o mesa de partes, no el especialista
+        OR: [{ aUsuarioId: u.id }, ...(u.areaId && tomaDerivacionesDeOficina(u.rol) ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
         documento: { estado: { notIn: ESTADOS_CERRADOS } },
       },
       include: {
@@ -509,7 +516,7 @@ export class DocumentsService {
   private async derivacionPropia(u: UsuarioActual, derivacionId: string) {
     const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId }, include: { documento: true } });
     if (!der) throw new NotFoundException('No se encontró la derivación');
-    const destinatario = der.aUsuarioId === u.id || (!der.aUsuarioId && !!u.areaId && der.aAreaId === u.areaId);
+    const destinatario = der.aUsuarioId === u.id || (!der.aUsuarioId && !!u.areaId && der.aAreaId === u.areaId && tomaDerivacionesDeOficina(u.rol));
     if (!destinatario && u.rol !== RolUsuario.ADMIN && u.rol !== RolUsuario.DIRECTOR) {
       throw new ForbiddenException('Esta derivación no está dirigida a usted');
     }
@@ -621,6 +628,9 @@ export class DocumentsService {
     const doc = await this.visible(u, id);
     if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede marcar documentos como listos');
     if (doc.estado === EstadoDocumento.ANULADO) throw new BadRequestException('El documento está anulado');
+    if (listo && !puedeMarcarseListo(doc.estado)) {
+      throw new BadRequestException('Solo puede marcarse como listo para recoger un documento ya atendido');
+    }
     if (doc.listoParaRecoger === listo) return this.obtener(u, id);
     await this.prisma.$transaction(async (tx) => {
       await tx.documento.update({ where: { id }, data: { listoParaRecoger: listo, listoEn: listo ? new Date() : null } });
@@ -642,6 +652,23 @@ export class DocumentsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.documento.update({ where: { id }, data: { estado: EstadoDocumento.ARCHIVADO } });
       await this.audit.registrar({ usuarioId: u.id, accion: 'ARCHIVAR', entidad: 'Documento', entidadId: id }, tx);
+    });
+    return this.obtener(u, id);
+  }
+
+  /** Reabre un documento atendido o archivado por error: vuelve a "Registrado" para que se derive de nuevo. */
+  async reabrir(u: UsuarioActual, id: string, motivo: string) {
+    const doc = await this.visible(u, id);
+    if (!ROLES_CIERRE.includes(u.rol)) throw new ForbiddenException('No puede reabrir documentos');
+    if (doc.estado !== EstadoDocumento.ATENDIDO && doc.estado !== EstadoDocumento.ARCHIVADO) {
+      throw new BadRequestException('Solo se reabre un documento atendido o archivado');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.documento.update({
+        where: { id },
+        data: { estado: EstadoDocumento.REGISTRADO, responsableId: null, listoParaRecoger: false, listoEn: null },
+      });
+      await this.audit.registrar({ usuarioId: u.id, accion: 'REABRIR', entidad: 'Documento', entidadId: id, detalle: { motivo: motivo.trim(), estadoAnterior: doc.estado } }, tx);
     });
     return this.obtener(u, id);
   }

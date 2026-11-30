@@ -12,6 +12,7 @@ import {
   DevolverDto,
   ListarDocumentosQuery,
   ListoDto,
+  ReabrirDto,
 } from './documents.dto';
 import { DocumentsService } from './documents.service';
 
@@ -76,6 +77,11 @@ export class DocumentsController {
   @Post('documents/:id/archive')
   archivar(@CurrentUser() u: UsuarioActual, @Param('id') id: string) {
     return this.docs.archivar(u, id);
+  }
+
+  @Post('documents/:id/reopen')
+  reabrir(@CurrentUser() u: UsuarioActual, @Param('id') id: string, @Body() dto: ReabrirDto) {
+    return this.docs.reabrir(u, id, dto.motivo);
   }
 
   @Post('documents/:id/annul')
