@@ -3,7 +3,14 @@ import { EstadoDerivacion, EstadoDocumento, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsuarioActual } from '../../common/auth.types';
 import { DocumentsService } from '../documents/documents.service';
-import { hoyLima, semaforo } from '../documents/documents.util';
+import { hoyLima, parseFecha, semaforo } from '../documents/documents.util';
+
+export interface ResumenFiltros {
+  anio?: number;
+  desde?: string;
+  hasta?: string;
+  areaId?: string;
+}
 
 @Injectable()
 export class DashboardService {
@@ -24,9 +31,19 @@ export class DashboardService {
     };
   }
 
-  async resumen(u: UsuarioActual, anioParam?: number) {
-    const anio = anioParam ?? hoyLima().getUTCFullYear();
-    const where: Prisma.DocumentoWhereInput = { AND: [this.docs.alcance(u), { anio }] };
+  /**
+   * Indicadores. Por defecto el año en curso; si se indica un rango de fechas, ese rango reemplaza al año.
+   * El filtro por oficina aplica a los documentos registrados en esa oficina.
+   */
+  async resumen(u: UsuarioActual, f: ResumenFiltros = {}) {
+    const usaRango = !!(f.desde || f.hasta);
+    const anio = f.anio ?? hoyLima().getUTCFullYear();
+    const periodo: Prisma.DocumentoWhereInput = usaRango
+      ? { fechaIngreso: { ...(f.desde ? { gte: parseFecha(f.desde) } : {}), ...(f.hasta ? { lte: parseFecha(f.hasta) } : {}) } }
+      : { anio };
+    const where: Prisma.DocumentoWhereInput = {
+      AND: [this.docs.alcance(u), periodo, ...(f.areaId ? [{ areaId: f.areaId }] : [])],
+    };
 
     const [docs, tipos, areas] = await Promise.all([
       this.prisma.documento.findMany({
@@ -85,7 +102,10 @@ export class DashboardService {
       .sort((a, b) => b.total - a.total);
 
     return {
-      anio,
+      anio: usaRango ? null : anio,
+      desde: f.desde ?? null,
+      hasta: f.hasta ?? null,
+      areaId: f.areaId ?? null,
       total: docs.length,
       vencidasTotal: vencidas.length,
       vencidasPorArea,

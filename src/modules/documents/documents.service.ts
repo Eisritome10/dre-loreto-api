@@ -8,6 +8,7 @@ import {
 import { EstadoDerivacion, EstadoDocumento, OrigenDocumento, Prisma, RolUsuario } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../../prisma/prisma.service';
+import { idsSinTildes } from '../../common/busqueda';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsuarioActual } from '../../common/auth.types';
@@ -28,9 +29,6 @@ import {
   CrearDocumentoDto,
   DerivarDto,
   ListarDocumentosQuery,
-  EntregaDto,
-  ReabrirDto,
-  RetirarDto,
 } from './documents.dto';
 import {
   claveDocumento,
@@ -126,16 +124,18 @@ export class DocumentsService {
     };
   }
 
-  private filtros(u: UsuarioActual, q: ListarDocumentosQuery): Prisma.DocumentoWhereInput {
+  private async filtros(u: UsuarioActual, q: ListarDocumentosQuery): Promise<Prisma.DocumentoWhereInput> {
     const and: Prisma.DocumentoWhereInput[] = [this.alcance(u)];
     if (q.q?.trim()) {
       const t = q.q.trim();
-      const campos = ['asunto', 'remitente', 'destinatario', 'numeroDocumento', 'numeroExpediente', 'registroExterno', 'referencia'];
+      // Texto libre sin distinguir tildes ("Jose" encuentra "José")
+      const campos = ['asunto', 'remitente', 'destinatario', 'numeroDocumento', 'numeroExpediente', 'registroExterno', 'referencia', 'firmadoPor'];
+      const ids = await idsSinTildes(this.prisma, 'documentos', campos, t);
       // "1234/2026" busca el expediente 1234 del año 2026
       const exp = t.match(/^(\d{1,9})\s*[/-]\s*(\d{4})$/);
       and.push({
         OR: [
-          ...campos.map((c) => ({ [c]: { contains: t, mode: 'insensitive' as const } }) as Prisma.DocumentoWhereInput),
+          { id: { in: ids } },
           ...(/^\d{1,6}$/.test(t) ? [{ numeroRegistro: Number(t) }] : []),
           ...(exp ? [{ numeroExpediente: exp[1], anio: Number(exp[2]) }] : []),
         ],
@@ -156,7 +156,7 @@ export class DocumentsService {
   async listar(u: UsuarioActual, q: ListarDocumentosQuery) {
     const page = q.page ?? 1;
     const limit = q.limit ?? 20;
-    const where = this.filtros(u, q);
+    const where = await this.filtros(u, q);
     const [total, items] = await this.prisma.$transaction([
       this.prisma.documento.count({ where }),
       this.prisma.documento.findMany({
@@ -235,7 +235,16 @@ export class DocumentsService {
     if (!tipo || !tipo.activo) throw new BadRequestException('El tipo de documento no es válido');
     // Solo se puede responder a un documento que el usuario puede ver
     if (d.respondeAId) await this.visible(u, d.respondeAId);
-    if (d.origen === OrigenDocumento.EXTERNO && !d.remitente?.trim()) throw new BadRequestException('Indique el remitente');
+    // Remitente del catálogo: su nombre pasa a ser el remitente del documento
+    let remitente = d.remitente?.trim() || null;
+    let institucionId: string | null = null;
+    if (d.institucionId) {
+      const inst = await this.prisma.institucion.findUnique({ where: { id: d.institucionId } });
+      if (!inst || !inst.activo) throw new BadRequestException('El remitente elegido no existe o está inactivo');
+      remitente = inst.nombre;
+      institucionId = inst.id;
+    }
+    if (d.origen === OrigenDocumento.EXTERNO && !remitente) throw new BadRequestException('Indique el remitente');
     if (d.origen === OrigenDocumento.EMITIDO && !d.destinatario?.trim()) throw new BadRequestException('Indique el destinatario');
     if (u.rol === RolUsuario.MESA_PARTES && !d.derivarAAreaId) throw new BadRequestException('Indique la oficina a la que se deriva el documento');
     const destino = d.derivarAAreaId ? await this.prisma.area.findUnique({ where: { id: d.derivarAAreaId } }) : null;
@@ -251,7 +260,7 @@ export class DocumentsService {
           origen: OrigenDocumento.EXTERNO,
           estado: { not: EstadoDocumento.ANULADO },
           numeroDocumento: { equals: d.numeroDocumento.trim(), mode: 'insensitive' },
-          remitente: { equals: d.remitente!.trim(), mode: 'insensitive' },
+          remitente: { equals: remitente!, mode: 'insensitive' },
         },
         select: { id: true, numeroRegistro: true, fechaIngreso: true, asunto: true },
       });
@@ -291,7 +300,8 @@ export class DocumentsService {
           fechaIngreso,
           fechaDocumento: d.fechaDocumento ? parseFecha(d.fechaDocumento) : null,
           fechaMesaPartes: d.fechaMesaPartes ? parseFecha(d.fechaMesaPartes) : null,
-          remitente: d.remitente?.trim() || null,
+          remitente,
+          institucionId,
           destinatario: d.destinatario?.trim() || null,
           asunto: d.asunto.trim(),
           referencia: d.referencia?.trim() || null,
@@ -795,7 +805,7 @@ export class DocumentsService {
 
   async exportar(u: UsuarioActual, q: ListarDocumentosQuery) {
     const docs = await this.prisma.documento.findMany({
-      where: this.filtros(u, q),
+      where: await this.filtros(u, q),
       include: { ...incluirLista, ...incluirUbicacion },
       orderBy: [{ fechaIngreso: 'asc' }, { numeroRegistro: 'asc' }],
       take: 20000,

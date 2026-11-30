@@ -15,6 +15,8 @@ export class CrearDocumentoDto {
   @IsOptional() @IsDateString() fechaMesaPartes?: string;
   @IsOptional() @IsString() numeroDocumento?: string;
   @IsOptional() @IsString() remitente?: string;
+  /** Remitente elegido del catálogo: si se indica, su nombre reemplaza el texto libre. */
+  @IsOptional() @IsString() institucionId?: string;
   @IsOptional() @IsString() destinatario?: string;
   @IsString() @MinLength(3, { message: 'El asunto es obligatorio' }) asunto: string;
   @IsOptional() @IsString() referencia?: string;

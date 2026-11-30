@@ -159,5 +159,35 @@ ok('login se bloquea tras muchos fallos', bloqueado);
 r = await req('GET', '/dashboard/summary', admin);
 ok('reportes incluyen vencidos por oficina y responsable', Array.isArray(r.data?.vencidasPorArea) && Array.isArray(r.data?.vencidasPorPersona) && typeof r.data?.vencidasTotal === 'number');
 
+// 12. Búsqueda sin tildes: "medica" encuentra "médica"
+const sufijo = Date.now().toString().slice(-7);
+r = await crearExterno(`Solicitud de atención médica ${sufijo}`);
+ok('registra documento con tilde en el asunto', r.status === 201, `status ${r.status}`);
+const dMedica = r.data;
+r = await req('GET', `/documents?q=${encodeURIComponent('medica ' + sufijo)}`, sec);
+ok('búsqueda sin tildes encuentra "médica"', r.data?.items?.some((x) => x.id === dMedica.id), `total ${r.data?.total}`);
+
+// 13. Catálogo de remitentes: validación de códigos, alta, uso en el registro y búsqueda
+const dniPrueba = String(10000000 + (Number(sufijo) % 89999999));
+r = await req('POST', '/instituciones', sec, { tipo: 'INSTITUCION', nombre: 'IE Catálogo Prueba', codigoModular: '12345' });
+ok('código modular inválido se rechaza', r.status === 400, `status ${r.status}`);
+r = await req('POST', '/instituciones', sec, { tipo: 'INSTITUCION', nombre: 'IE Catálogo Prueba ' + sufijo, codigoModular: String(1000000 + Number(sufijo) % 8999999) });
+ok('secretaría da de alta una institución', r.status === 201, `status ${r.status}`);
+const inst = r.data;
+r = await req('POST', '/instituciones', sec, { tipo: 'PERSONA', nombre: 'Persona Catálogo ' + sufijo, dni: dniPrueba });
+ok('alta de persona con DNI', r.status === 201, `status ${r.status}`);
+r = await req('POST', '/instituciones', esp, { tipo: 'PERSONA', nombre: 'No debe crear', dni: '1' });
+ok('especialista NO da de alta remitentes', r.status === 403 || r.status === 400, `status ${r.status}`);
+r = await req('GET', `/instituciones?q=${encodeURIComponent('catalogo prueba ' + sufijo)}`, sec);
+ok('el autocompletado encuentra la institución', r.data?.some((x) => x.id === inst.id));
+r = await crearExterno('Documento con remitente del catálogo', { institucionId: inst.id, remitente: 'texto libre ignorado' });
+ok('el remitente toma el nombre del catálogo', r.status === 201 && r.data?.remitente === inst.nombre && r.data?.institucionId === inst.id, `remitente ${r.data?.remitente}`);
+
+// 14. Reportes por rango de fechas y oficina
+r = await req('GET', `/dashboard/summary?desde=2026-01-01&hasta=2026-12-31&areaId=${areaInfra.id}`, admin);
+ok('reportes aceptan rango y oficina', r.status === 200 && r.data?.anio === null && r.data?.areaId === areaInfra.id, `status ${r.status}`);
+r = await req('GET', '/dashboard/summary?anio=2026', admin);
+ok('reportes por año siguen funcionando', r.status === 200 && r.data?.anio === 2026);
+
 console.log(fallos === 0 ? '\nTODO OK' : `\n${fallos} FALLO(S)`);
 process.exit(fallos ? 1 : 0);
