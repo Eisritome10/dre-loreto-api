@@ -14,11 +14,21 @@ export const PENDIENTES_O_ESPERA: EstadoDerivacion[] = [...ABIERTAS, EstadoDeriv
  */
 export const tomaDerivacionesDeOficina = (rol: RolUsuario) => ROLES_GESTION.includes(rol);
 
-/** Quien derivó puede retirar una derivación que el destinatario todavía no recibió (no aplica a los vistos buenos). */
+/**
+ * Retirar una derivación que el destinatario todavía no recibió (no aplica a los vistos buenos).
+ * Puede hacerlo quien derivó, la dirección, el admin o la secretaría de la oficina desde la que salió;
+ * la secretaría de otra oficina no puede deshacer derivaciones ajenas.
+ */
 export const puedeRetirarDerivacion = (
-  usuario: { id: string; rol: RolUsuario },
-  der: { deUsuarioId: string; esVistoBueno: boolean; estado: EstadoDerivacion },
-) => !der.esVistoBueno && der.estado === EstadoDerivacion.PENDIENTE && (der.deUsuarioId === usuario.id || ROLES_CIERRE.includes(usuario.rol));
+  usuario: { id: string; rol: RolUsuario; areaId: string | null },
+  der: { deUsuarioId: string; deAreaId: string | null; esVistoBueno: boolean; estado: EstadoDerivacion },
+) =>
+  !der.esVistoBueno &&
+  der.estado === EstadoDerivacion.PENDIENTE &&
+  (der.deUsuarioId === usuario.id ||
+    usuario.rol === RolUsuario.ADMIN ||
+    usuario.rol === RolUsuario.DIRECTOR ||
+    (usuario.rol === RolUsuario.SECRETARIA && !!usuario.areaId && der.deAreaId === usuario.areaId));
 
 /** Se entrega al ciudadano un documento ya atendido y marcado como listo, una sola vez. */
 export const puedeEntregarse = (estado: EstadoDocumento, listo: boolean, yaEntregado: boolean) =>

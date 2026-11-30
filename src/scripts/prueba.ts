@@ -55,7 +55,8 @@ async function api<T>(token: string, ruta: string, body?: unknown): Promise<T> {
 
 async function verificar() {
   console.log('Servicios');
-  verifica((await http(`${API}/../docs`))?.ok, `API ${API}`, `API no responde en ${API}`);
+  // Sin sesión debe responder 401: así se comprueba la API aunque Swagger esté desactivado
+  verifica((await http(`${API}/auth/me`))?.status === 401, `API ${API}`, `API no responde en ${API}`);
   verifica((await http(WEB))?.ok, `Interfaz ${WEB}`, `La interfaz no responde en ${WEB} (docker compose up -d --build en dre-loreto-frontend)`);
   verifica((await http(`${MAIL}/api/v1/info`))?.ok, `Correo de pruebas ${MAIL}`, `Mailpit no responde en ${MAIL} (docker compose up -d mailpit)`);
 

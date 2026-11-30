@@ -20,14 +20,21 @@ describe('reglas de derivación y de listo para recoger', () => {
 });
 
 describe('retirar derivación y entrega', () => {
-  const base = { deUsuarioId: 'sec-1', esVistoBueno: false, estado: EstadoDerivacion.PENDIENTE };
+  const base = { deUsuarioId: 'sec-1', deAreaId: 'area-1', esVistoBueno: false, estado: EstadoDerivacion.PENDIENTE };
+  const u = (id: string, rol: RolUsuario, areaId = 'area-1') => ({ id, rol, areaId });
 
-  it('solo quien derivó (o gestión de cierre) retira una derivación no recibida', () => {
-    expect(puedeRetirarDerivacion({ id: 'sec-1', rol: RolUsuario.SECRETARIA }, base)).toBe(true);
-    expect(puedeRetirarDerivacion({ id: 'otro', rol: RolUsuario.DIRECTOR }, base)).toBe(true);
-    expect(puedeRetirarDerivacion({ id: 'otro', rol: RolUsuario.ESPECIALISTA }, base)).toBe(false);
-    expect(puedeRetirarDerivacion({ id: 'sec-1', rol: RolUsuario.SECRETARIA }, { ...base, estado: EstadoDerivacion.RECIBIDA })).toBe(false);
-    expect(puedeRetirarDerivacion({ id: 'sec-1', rol: RolUsuario.SECRETARIA }, { ...base, esVistoBueno: true })).toBe(false);
+  it('solo quien derivó (o la jefatura) retira una derivación no recibida', () => {
+    expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), base)).toBe(true);
+    expect(puedeRetirarDerivacion(u('otro', RolUsuario.DIRECTOR, 'area-2'), base)).toBe(true);
+    expect(puedeRetirarDerivacion(u('otro', RolUsuario.ESPECIALISTA), base)).toBe(false);
+    expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), { ...base, estado: EstadoDerivacion.RECIBIDA })).toBe(false);
+    expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), { ...base, esVistoBueno: true })).toBe(false);
+  });
+
+  it('la secretaría retira lo salido de su oficina, no lo de otra', () => {
+    expect(puedeRetirarDerivacion(u('sec-2', RolUsuario.SECRETARIA, 'area-1'), base)).toBe(true);
+    expect(puedeRetirarDerivacion(u('sec-3', RolUsuario.SECRETARIA, 'area-2'), base)).toBe(false);
+    expect(puedeRetirarDerivacion(u('mesa', RolUsuario.MESA_PARTES, 'area-2'), base)).toBe(false);
   });
 
   it('la entrega exige listo, atendido y no entregado antes', () => {

@@ -11,6 +11,8 @@
 const API = process.env.E2E_API_URL ?? 'http://localhost:3000/api/v1';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://localhost:8025';
 const DEMO = process.env.SEED_DEMO_PASSWORD ?? 'Demo2026!Local';
+// Debe coincidir con la APP_URL con la que corre la API
+const APP_URL = (process.env.APP_URL ?? 'http://localhost:8080').replace(/\/$/, '');
 
 let fallos = 0;
 const ok = (nombre, cond, extra = '') => {
@@ -62,6 +64,18 @@ async function correosDe(direccion, esperados = 1, intentos = 12) {
   return Promise.all((j.messages ?? []).map(async (m) => ({ asunto: m.Subject, texto: '', html: '' })));
 }
 
+/** Espera el correo que contiene `texto`; el buzón puede tener avisos anteriores a la misma dirección. */
+async function esperarCorreo(direccion, texto, intentos = 20) {
+  let recibidos = [];
+  for (let i = 0; i < intentos; i++) {
+    recibidos = await correosDe(direccion, 1, 1);
+    const m = recibidos.find((x) => x.texto.includes(texto));
+    if (m) return { m, recibidos };
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  return { m: undefined, recibidos };
+}
+
 const sec = await login('secretaria.infra');
 const esp = await login('especialista.infra');
 const tipos = (await req('GET', '/document-types', sec)).data;
@@ -91,10 +105,9 @@ mails = await correosDe(ciudadano, 2);
 ok('en la primera derivación, el ciudadano recibe "Su trámite está en atención"', mails.some((m) => /en atención/.test(m.asunto)), mails.map((m) => m.asunto).join(' | '));
 
 console.log('\n════════ Correo al funcionario al que le derivan ════════');
-const f = await correosDe('especialista.infra@drel.local', 1);
-const mf = f.find((m) => m.texto.includes(`/documentos/${doc.id}`));
+const { m: mf, recibidos: f } = await esperarCorreo('especialista.infra@drel.local', `/documentos/${doc.id}`);
 ok('el especialista recibe el aviso de derivación', !!mf, f.map((m) => m.asunto).slice(0, 3).join(' | '));
-ok('el aviso trae el enlace directo al documento', !!mf && mf.texto.includes(`http://localhost:5174/documentos/${doc.id}`));
+ok('el aviso trae el enlace directo al documento', !!mf && mf.texto.includes(`${APP_URL}/documentos/${doc.id}`));
 ok('el aviso trae el plazo', !!mf && /Plazo para atender/.test(mf.texto));
 ok('el aviso NO muestra el asunto ni el remitente', !!mf && !mf.texto.includes(asuntoSecreto) && !mf.texto.includes(remitenteSecreto));
 
@@ -131,8 +144,7 @@ const mesa = await login('mesa.partes');
 r = await req('POST', '/documents', mesa, { origen: 'EXTERNO', tipoDocumentoId: tipos.find((t) => t.codigo === 'SOLICITUD').id, remitente: `Remitente oficina ${sufijo}`, asunto: `Asunto oficina ${sufijo}`, derivarAAreaId: infra.id, plazoDias: 2 });
 ok('Mesa de Partes registra y deriva a Infraestructura', r.status === 201, `status ${r.status}`);
 const docOficina = r.data;
-const fs2 = await correosDe('secretaria.infra@drel.local', 1);
-const avisoOficina = fs2.find((m) => m.texto.includes(`/documentos/${docOficina.id}`));
+const { m: avisoOficina, recibidos: fs2 } = await esperarCorreo('secretaria.infra@drel.local', `/documentos/${docOficina.id}`);
 ok('la secretaría de la oficina recibe el aviso', !!avisoOficina, fs2.map((m) => m.asunto).slice(0, 2).join(' | '));
 ok('el aviso nombra la oficina y no muestra el asunto', !!avisoOficina && /OGAIE/.test(avisoOficina.texto) && !avisoOficina.texto.includes(`Asunto oficina ${sufijo}`));
 

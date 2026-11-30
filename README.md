@@ -35,7 +35,7 @@ npm run prisma:seed                  # áreas, tipos de documento y usuarios de 
 npm run start:dev                    # API en http://localhost:3000/api/v1
 ```
 
-Documentación interactiva (Swagger): <http://localhost:3000/api/docs>
+Documentación interactiva (Swagger): <http://localhost:3000/api/docs>. En Docker está desactivada; para publicarla en local ponga `SWAGGER_ENABLED=true` en el `.env`.
 
 También se puede levantar todo en contenedores (aplica migraciones y seed al iniciar):
 
