@@ -162,6 +162,9 @@ model Documento {
   /// El documento ya puede recogerse en mesa de partes
   listoParaRecoger  Boolean            @default(false)
   listoEn           DateTime?
+  /// Entrega al ciudadano en mesa de partes: cuándo y a quién (nombre de quien recoge)
+  entregadoEn       DateTime?
+  entregadoA        String?
 
   estado          EstadoDocumento    @default(REGISTRADO)
   prioridad       PrioridadDocumento @default(NORMAL)

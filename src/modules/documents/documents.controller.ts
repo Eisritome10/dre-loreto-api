@@ -12,7 +12,9 @@ import {
   DevolverDto,
   ListarDocumentosQuery,
   ListoDto,
+  EntregaDto,
   ReabrirDto,
+  RetirarDto,
 } from './documents.dto';
 import { DocumentsService } from './documents.service';
 
@@ -77,6 +79,16 @@ export class DocumentsController {
   @Post('documents/:id/archive')
   archivar(@CurrentUser() u: UsuarioActual, @Param('id') id: string) {
     return this.docs.archivar(u, id);
+  }
+
+  @Post('documents/:id/deliver')
+  entregar(@CurrentUser() u: UsuarioActual, @Param('id') id: string, @Body() dto: EntregaDto) {
+    return this.docs.entregar(u, id, dto.recogidoPor);
+  }
+
+  @Post('derivations/:id/withdraw')
+  retirar(@CurrentUser() u: UsuarioActual, @Param('id') id: string, @Body() dto: RetirarDto) {
+    return this.docs.retirar(u, id, dto.motivo);
   }
 
   @Post('documents/:id/reopen')

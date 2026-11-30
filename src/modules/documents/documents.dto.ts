@@ -110,6 +110,14 @@ export class ListoDto {
   @IsBoolean() listo: boolean;
 }
 
+export class RetirarDto {
+  @IsString() @MinLength(5, { message: 'Indique el motivo para retirar la derivación (mínimo 5 caracteres)' }) motivo: string;
+}
+
+export class EntregaDto {
+  @IsString() @MinLength(3, { message: 'Indique el nombre de quien recoge el documento' }) recogidoPor: string;
+}
+
 export class ReabrirDto {
   @IsString() @MinLength(5, { message: 'Indique el motivo para reabrir el documento (mínimo 5 caracteres)' }) motivo: string;
 }

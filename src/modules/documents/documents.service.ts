@@ -15,7 +15,9 @@ import {
   ABIERTAS,
   ESTADOS_CERRADOS,
   PENDIENTES_O_ESPERA,
+  puedeEntregarse,
   puedeMarcarseListo,
+  puedeRetirarDerivacion,
   ROLES_CIERRE,
   ROLES_GESTION,
   tomaDerivacionesDeOficina,
@@ -26,7 +28,9 @@ import {
   CrearDocumentoDto,
   DerivarDto,
   ListarDocumentosQuery,
+  EntregaDto,
   ReabrirDto,
+  RetirarDto,
 } from './documents.dto';
 import {
   claveDocumento,
@@ -628,6 +632,7 @@ export class DocumentsService {
     const doc = await this.visible(u, id);
     if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede marcar documentos como listos');
     if (doc.estado === EstadoDocumento.ANULADO) throw new BadRequestException('El documento está anulado');
+    if (!listo && doc.entregadoEn) throw new BadRequestException('El documento ya fue entregado; no se le quita la marca de listo');
     if (listo && !puedeMarcarseListo(doc.estado)) {
       throw new BadRequestException('Solo puede marcarse como listo para recoger un documento ya atendido');
     }
@@ -656,6 +661,40 @@ export class DocumentsService {
     return this.obtener(u, id);
   }
 
+  /** Quien derivó retira una derivación que el destinatario aún no recibió. Si era lo último abierto, el documento vuelve a Registrado. */
+  async retirar(u: UsuarioActual, derivacionId: string, motivo: string) {
+    const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId } });
+    if (!der) throw new NotFoundException('No se encontró la derivación');
+    if (der.estado !== EstadoDerivacion.PENDIENTE) throw new BadRequestException('Solo se retira una derivación que aún no fue recibida');
+    if (!puedeRetirarDerivacion(u, der)) throw new ForbiddenException('Solo quien derivó puede retirar esta derivación');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.derivacion.update({
+        where: { id: der.id },
+        data: { estado: EstadoDerivacion.DEVUELTA, respuesta: `Retirada por quien derivó: ${motivo.trim()}`, fechaAtencion: new Date() },
+      });
+      const abiertas = await tx.derivacion.count({ where: { documentoId: der.documentoId, id: { not: der.id }, estado: { in: PENDIENTES_O_ESPERA } } });
+      if (!abiertas) {
+        await tx.documento.update({ where: { id: der.documentoId }, data: { estado: EstadoDocumento.REGISTRADO, responsableId: null } });
+      }
+      await this.audit.registrar({ usuarioId: u.id, accion: 'RETIRAR', entidad: 'Documento', entidadId: der.documentoId, detalle: { derivacionId, motivo: motivo.trim() } }, tx);
+    });
+    return { ok: true };
+  }
+
+  /** Entrega del documento al ciudadano en mesa de partes: queda la fecha y el nombre de quien recoge. */
+  async entregar(u: UsuarioActual, id: string, recogidoPor: string) {
+    if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede registrar entregas');
+    const doc = await this.visible(u, id);
+    if (!puedeEntregarse(doc.estado, doc.listoParaRecoger, !!doc.entregadoEn)) {
+      throw new BadRequestException('Solo se entrega un documento atendido, marcado como listo y aún no entregado');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.documento.update({ where: { id }, data: { entregadoEn: new Date(), entregadoA: recogidoPor.trim() } });
+      await this.audit.registrar({ usuarioId: u.id, accion: 'ENTREGAR', entidad: 'Documento', entidadId: id, detalle: { recogidoPor: recogidoPor.trim() } }, tx);
+    });
+    return this.obtener(u, id);
+  }
+
   /** Reabre un documento atendido o archivado por error: vuelve a "Registrado" para que se derive de nuevo. */
   async reabrir(u: UsuarioActual, id: string, motivo: string) {
     const doc = await this.visible(u, id);
@@ -663,6 +702,7 @@ export class DocumentsService {
     if (doc.estado !== EstadoDocumento.ATENDIDO && doc.estado !== EstadoDocumento.ARCHIVADO) {
       throw new BadRequestException('Solo se reabre un documento atendido o archivado');
     }
+    if (doc.entregadoEn) throw new BadRequestException('El documento ya fue entregado al ciudadano y no se reabre');
     await this.prisma.$transaction(async (tx) => {
       await tx.documento.update({
         where: { id },
