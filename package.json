@@ -22,7 +22,9 @@
     "prueba:verificar": "ts-node src/scripts/prueba.ts verificar",
     "prueba:preparar": "ts-node src/scripts/prueba.ts preparar",
     "prueba:reiniciar": "ts-node src/scripts/prueba.ts reiniciar",
-    "test:e2e": "node --env-file-if-exists=.env test/e2e/flujo.e2e.mjs"
+    "test:e2e": "node --env-file-if-exists=.env test/e2e/flujo.e2e.mjs",
+    "test:seguimiento": "node --env-file-if-exists=.env test/e2e/seguimiento.e2e.mjs",
+    "test:soporte": "node --env-file-if-exists=.env test/e2e/soporte.e2e.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

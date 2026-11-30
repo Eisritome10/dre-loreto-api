@@ -408,6 +408,9 @@ export class DocumentsService {
     if (d.aUsuarioId) {
       const dest = await this.prisma.usuario.findUnique({ where: { id: d.aUsuarioId } });
       if (!dest || !dest.activo) throw new BadRequestException('El usuario destino no existe o está inactivo');
+      if (dest.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+      // Si se indica oficina y persona, la persona debe ser de esa oficina: si no, el trámite queda en un lugar incoherente
+      if (d.aAreaId && dest.areaId !== d.aAreaId) throw new BadRequestException('La persona elegida no pertenece a la oficina indicada');
       aAreaId = aAreaId ?? dest.areaId;
       destinoPersona = `${dest.nombres} ${dest.apellidos}`;
     }
@@ -486,6 +489,18 @@ export class DocumentsService {
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Una oficina no puede repetirse en el circuito');
     const areas = await this.prisma.area.findMany({ where: { id: { in: ids }, activo: true } });
     if (areas.length !== ids.length) throw new BadRequestException('Alguna oficina del circuito no existe o está inactiva');
+    // Cada persona indicada debe estar activa, poder recibir y ser de la oficina de su paso
+    const idsPersonas = d.pasos.filter((p) => p.aUsuarioId).map((p) => p.aUsuarioId!);
+    if (idsPersonas.length) {
+      const personas = await this.prisma.usuario.findMany({ where: { id: { in: idsPersonas } } });
+      for (const p of d.pasos) {
+        if (!p.aUsuarioId) continue;
+        const x = personas.find((y) => y.id === p.aUsuarioId);
+        if (!x || !x.activo) throw new BadRequestException('Alguna persona del circuito no existe o está inactiva');
+        if (x.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+        if (x.areaId !== p.aAreaId) throw new BadRequestException(`${x.nombres} ${x.apellidos} no pertenece a la oficina de su paso`);
+      }
+    }
     const plazo = d.plazoDias ?? 3;
     const base = hoyLima();
     const feriados = await this.feriadosSet();
