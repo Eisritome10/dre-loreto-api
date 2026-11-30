@@ -72,6 +72,7 @@ services:
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
       PUBLIC_CONSULTA_URL: http://localhost:8080/consulta
+      APP_URL: http://localhost:8080
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@drel.local}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Defina SEED_ADMIN_PASSWORD en el archivo .env}
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}

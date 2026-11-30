@@ -24,11 +24,13 @@ export class NotificationsService {
   private readonly transporte: nodemailer.Transporter | null;
   private readonly desde: string;
   private readonly urlConsulta: string;
+  private readonly urlApp: string;
 
   constructor(config: ConfigService) {
     const host = config.get<string>('MAIL_HOST');
     this.desde = config.get<string>('MAIL_FROM') ?? 'Trámite Documentario DRE Loreto <no-responder@drel.local>';
     this.urlConsulta = config.get<string>('PUBLIC_CONSULTA_URL') ?? 'http://localhost:8080/consulta';
+    this.urlApp = (config.get<string>('APP_URL') ?? 'http://localhost:8080').replace(/\/$/, '');
     this.transporte = host
       ? nodemailer.createTransport({
           host,
@@ -38,6 +40,25 @@ export class NotificationsService {
         })
       : null;
     if (!this.transporte) this.log.warn('MAIL_HOST no configurado: no se enviarán avisos por correo.');
+  }
+
+  /**
+   * Aviso interno a funcionarios: les derivaron un documento. Incluye el número y el enlace al sistema,
+   * no el asunto ni el remitente, porque el correo sale de la institución pero puede reenviarse.
+   */
+  derivadoAFuncionarios(correos: string[], d: { documentoId: string; ref: string; oficina: string; plazo: string | null }) {
+    const destino = correos.filter(Boolean);
+    if (!this.transporte || !destino.length) return;
+    const enlace = `${this.urlApp}/documentos/${d.documentoId}`;
+    const texto = [
+      `Le derivaron el documento ${d.ref} para la oficina ${d.oficina}.`,
+      d.plazo ? `Plazo para atender: ${d.plazo} (días hábiles).` : '',
+      `Ábralo en el sistema: ${enlace}`,
+      'Este mensaje es automático; no responda a este correo.',
+    ].filter(Boolean);
+    this.transporte
+      .sendMail({ from: this.desde, to: destino.join(', '), subject: `Documento derivado · ${d.ref}`, text: texto.join('\n\n') })
+      .catch((e: Error) => this.log.warn(`No se pudo enviar el aviso de derivación: ${e.message}`));
   }
 
   /** Dispara el aviso sin esperar el resultado. */

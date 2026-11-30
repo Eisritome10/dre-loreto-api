@@ -265,6 +265,7 @@ export class DocumentsService {
     }
 
     const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     const creado = await this.prisma.$transaction(async (tx) => {
       const numeroRegistro = await siguienteCorrelativo(tx, claveRegistro(d.origen, areaId, anio));
       let numeroDocumento = d.numeroDocumento?.trim() || null;
@@ -315,7 +316,7 @@ export class DocumentsService {
       );
       if (destino) {
         const plazo = d.plazoDias ?? 3;
-        await tx.derivacion.create({
+        const nueva = await tx.derivacion.create({
           data: {
             documentoId: doc.id,
             deUsuarioId: u.id,
@@ -327,6 +328,7 @@ export class DocumentsService {
             fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
           },
         });
+        avisar.push(nueva.id);
         await this.audit.registrar(
           { usuarioId: u.id, accion: 'DERIVAR', entidad: 'Documento', entidadId: doc.id, detalle: { aAreaId: destino.id, aArea: destino.codigo, plazoDias: plazo, alRegistrar: true } },
           tx,
@@ -335,6 +337,7 @@ export class DocumentsService {
       return doc;
     });
     this.notif.tramite('REGISTRADO', creado);
+    await this.avisarDerivaciones(avisar);
     return creado;
   }
 
@@ -403,6 +406,7 @@ export class DocumentsService {
     const primeraDerivacion = doc.estado === EstadoDocumento.REGISTRADO;
     const plazo = d.plazoDias ?? 3;
     const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       // Quien pasa el documento a otra persona termina su propia parte: la derivación que tenía abierta
       // (dirigida a él o a su oficina) queda atendida, para que el documento no quede "colgado" en la oficina anterior.
@@ -417,7 +421,7 @@ export class DocumentsService {
         where: propias,
         data: { estado: EstadoDerivacion.ATENDIDA, respuesta: `Derivado a ${destinoTexto || 'otra oficina'}`, fechaAtencion: new Date() },
       });
-      await tx.derivacion.create({
+      const nueva = await tx.derivacion.create({
         data: {
           documentoId: id,
           deUsuarioId: u.id,
@@ -430,6 +434,7 @@ export class DocumentsService {
           fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
         },
       });
+      avisar.push(nueva.id);
       await tx.documento.update({
         where: { id },
         data: { estado: EstadoDocumento.DERIVADO, responsableId: d.aUsuarioId ?? null },
@@ -445,6 +450,7 @@ export class DocumentsService {
         tx,
       );
     });
+    await this.avisarDerivaciones(avisar);
     if (primeraDerivacion) {
       const [full, destino] = await Promise.all([
         this.prisma.documento.findUnique({ where: { id }, include: incluirLista }),
@@ -473,9 +479,10 @@ export class DocumentsService {
     const plazo = d.plazoDias ?? 3;
     const base = hoyLima();
     const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       for (const [i, paso] of d.pasos.entries()) {
-        await tx.derivacion.create({
+        const nueva = await tx.derivacion.create({
           data: {
             documentoId: id,
             deUsuarioId: u.id,
@@ -491,6 +498,7 @@ export class DocumentsService {
             fechaLimite: sumarDiasHabiles(base, plazo, feriados),
           },
         });
+        avisar.push(nueva.id);
       }
       await tx.documento.update({ where: { id }, data: { estado: EstadoDocumento.DERIVADO, responsableId: d.pasos[0].aUsuarioId ?? null } });
       await this.audit.registrar(
@@ -498,16 +506,46 @@ export class DocumentsService {
         tx,
       );
     });
+    await this.avisarDerivaciones(avisar);
     return this.obtener(u, id);
   }
 
+  /**
+   * Avisa por correo a quien recibe una derivación pendiente: a la persona, o a la secretaría de la oficina si no hay persona.
+   * Se llama después de confirmar la transacción, así no se avisa por algo que no quedó guardado.
+   */
+  private async avisarDerivaciones(ids: string[]) {
+    if (!ids.length) return;
+    const pendientes = await this.prisma.derivacion.findMany({
+      where: { id: { in: ids }, estado: EstadoDerivacion.PENDIENTE },
+      include: { documento: { include: { tipoDocumento: { select: { nombre: true } } } }, aUsuario: true, aArea: true },
+    });
+    for (const der of pendientes) {
+      const destinatarios = der.aUsuario
+        ? [der.aUsuario]
+        : der.aAreaId
+          ? await this.prisma.usuario.findMany({ where: { areaId: der.aAreaId, rol: RolUsuario.SECRETARIA, activo: true } })
+          : [];
+      const ref = der.documento.numeroDocumento ?? `${der.documento.tipoDocumento.nombre} N° ${der.documento.numeroRegistro}/${der.documento.anio}`;
+      this.notif.derivadoAFuncionarios(
+        destinatarios.map((x) => x.email),
+        {
+          documentoId: der.documentoId,
+          ref,
+          oficina: der.aArea?.codigo ?? 'su oficina',
+          plazo: der.fechaLimite ? der.fechaLimite.toISOString().slice(0, 10).split('-').reverse().join('/') : null,
+        },
+      );
+    }
+  }
+
   /** Activa el siguiente paso de un circuito, conservando la duración del plazo que se le dio. */
-  private async activarSiguientePaso(tx: Prisma.TransactionClient, documentoId: string, usuarioId: string) {
+  private async activarSiguientePaso(tx: Prisma.TransactionClient, documentoId: string, usuarioId: string): Promise<string | null> {
     const siguiente = await tx.derivacion.findFirst({
       where: { documentoId, estado: EstadoDerivacion.EN_ESPERA },
       orderBy: { orden: 'asc' },
     });
-    if (!siguiente) return false;
+    if (!siguiente) return null;
     const feriados = await this.feriadosSet(tx);
     const duracion = siguiente.fechaLimite ? diasHabilesEntre(parseFecha(siguiente.fecha), siguiente.fechaLimite, feriados) : 3;
     await tx.derivacion.update({
@@ -516,7 +554,7 @@ export class DocumentsService {
     });
     await tx.documento.update({ where: { id: documentoId }, data: { estado: EstadoDocumento.DERIVADO, responsableId: siguiente.aUsuarioId ?? null } });
     await this.audit.registrar({ usuarioId, accion: 'PASO_ACTIVADO', entidad: 'Documento', entidadId: documentoId, detalle: { orden: siguiente.orden, aAreaId: siguiente.aAreaId } }, tx);
-    return true;
+    return siguiente.id;
   }
 
   /** Bandeja del usuario: lo que le derivaron a él o a su área y aún no se atiende. */
@@ -567,6 +605,7 @@ export class DocumentsService {
       throw new BadRequestException('Esta derivación ya fue atendida o devuelta, o aún no es su turno');
     }
     let atendidoCompleto = false;
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       await tx.derivacion.update({
         where: { id: der.id },
@@ -580,13 +619,18 @@ export class DocumentsService {
       });
       await this.audit.registrar({ usuarioId: u.id, accion: 'ATENDER', entidad: 'Documento', entidadId: der.documentoId, detalle: { derivacionId, respuesta, vistoBueno: der.esVistoBueno } }, tx);
       // En un circuito, terminar un paso activa el siguiente; el documento solo queda atendido al terminar el último
-      if (await this.activarSiguientePaso(tx, der.documentoId, u.id)) return;
+      const activado = await this.activarSiguientePaso(tx, der.documentoId, u.id);
+      if (activado) {
+        avisar.push(activado);
+        return;
+      }
       const abiertas = await tx.derivacion.count({ where: { documentoId: der.documentoId, id: { not: der.id }, estado: { in: ABIERTAS } } });
       if (!abiertas) {
         await tx.documento.update({ where: { id: der.documentoId }, data: { estado: EstadoDocumento.ATENDIDO } });
         atendidoCompleto = true;
       }
     });
+    await this.avisarDerivaciones(avisar);
     if (atendidoCompleto) {
       const full = await this.prisma.documento.findUnique({ where: { id: der.documentoId }, include: incluirLista });
       if (full) this.notif.tramite('ATENDIDO', full);
