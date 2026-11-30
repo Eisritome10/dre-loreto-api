@@ -1,8 +1,17 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { IsDateString, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { CurrentUser } from '../../common/decorators';
 import { UsuarioActual } from '../../common/auth.types';
 import { DashboardService } from './dashboard.service';
+
+class ResumenQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(2000) @Max(2100) anio?: number;
+  @IsOptional() @IsDateString() desde?: string;
+  @IsOptional() @IsDateString() hasta?: string;
+  @IsOptional() @IsString() areaId?: string;
+}
 
 @ApiTags('Panel')
 @ApiBearerAuth()
@@ -16,9 +25,9 @@ export class DashboardController {
     return this.dashboard.mios(u);
   }
 
-  /** Indicadores del año: estados, tipos, meses, carga por responsable y tiempos. */
+  /** Indicadores: por año o por rango de fechas, y opcionalmente por oficina. */
   @Get('summary')
-  summary(@CurrentUser() u: UsuarioActual, @Query('anio') anio?: string) {
-    return this.dashboard.resumen(u, anio ? Number(anio) : undefined);
+  summary(@CurrentUser() u: UsuarioActual, @Query() q: ResumenQuery) {
+    return this.dashboard.resumen(u, q);
   }
 }

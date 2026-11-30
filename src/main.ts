@@ -29,7 +29,10 @@ async function bootstrap() {
     .setVersion('0.1')
     .addBearerAuth()
     .build();
-  SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  // La documentación de la API no se publica en producción salvo que se active con SWAGGER_ENABLED=true
+  if (config.get('NODE_ENV') !== 'production' || config.get('SWAGGER_ENABLED') === 'true') {
+    SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swagger));
+  }
 
   await app.listen(Number(config.get('PORT') ?? 3000));
 }

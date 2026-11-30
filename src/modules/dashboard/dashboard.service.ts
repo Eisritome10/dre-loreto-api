@@ -3,7 +3,14 @@ import { EstadoDerivacion, EstadoDocumento, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsuarioActual } from '../../common/auth.types';
 import { DocumentsService } from '../documents/documents.service';
-import { hoyLima, semaforo } from '../documents/documents.util';
+import { hoyLima, parseFecha, semaforo } from '../documents/documents.util';
+
+export interface ResumenFiltros {
+  anio?: number;
+  desde?: string;
+  hasta?: string;
+  areaId?: string;
+}
 
 @Injectable()
 export class DashboardService {
@@ -24,9 +31,19 @@ export class DashboardService {
     };
   }
 
-  async resumen(u: UsuarioActual, anioParam?: number) {
-    const anio = anioParam ?? hoyLima().getUTCFullYear();
-    const where: Prisma.DocumentoWhereInput = { AND: [this.docs.alcance(u), { anio }] };
+  /**
+   * Indicadores. Por defecto el año en curso; si se indica un rango de fechas, ese rango reemplaza al año.
+   * El filtro por oficina aplica a los documentos registrados en esa oficina.
+   */
+  async resumen(u: UsuarioActual, f: ResumenFiltros = {}) {
+    const usaRango = !!(f.desde || f.hasta);
+    const anio = f.anio ?? hoyLima().getUTCFullYear();
+    const periodo: Prisma.DocumentoWhereInput = usaRango
+      ? { fechaIngreso: { ...(f.desde ? { gte: parseFecha(f.desde) } : {}), ...(f.hasta ? { lte: parseFecha(f.hasta) } : {}) } }
+      : { anio };
+    const where: Prisma.DocumentoWhereInput = {
+      AND: [this.docs.alcance(u), periodo, ...(f.areaId ? [{ areaId: f.areaId }] : [])],
+    };
 
     const [docs, tipos, areas] = await Promise.all([
       this.prisma.documento.findMany({
@@ -72,9 +89,27 @@ export class DashboardService {
     const dias = atendidas.map((d) => (d.fechaAtencion!.getTime() - d.fecha.getTime()) / 86400000);
     const tiempoPromedioAtencionDias = dias.length ? Math.round((dias.reduce((a, b) => a + b, 0) / dias.length) * 10) / 10 : null;
 
+    // Derivaciones abiertas cuyo plazo ya venció, por oficina y por persona responsable
+    const vencidas = await this.prisma.derivacion.findMany({
+      where: { estado: { in: [EstadoDerivacion.PENDIENTE, EstadoDerivacion.RECIBIDA] }, fechaLimite: { lt: hoyLima() }, documento: where },
+      select: { aArea: { select: { codigo: true } }, aUsuario: { select: { nombres: true, apellidos: true } } },
+    });
+    const vencidasPorArea = Object.entries(contar(vencidas.map((v) => v.aArea?.codigo ?? 'Sin oficina')))
+      .map(([nombre, total]) => ({ nombre, total }))
+      .sort((a, b) => b.total - a.total);
+    const vencidasPorPersona = Object.entries(contar(vencidas.map((v) => (v.aUsuario ? `${v.aUsuario.nombres} ${v.aUsuario.apellidos}` : 'Sin persona asignada'))))
+      .map(([nombre, total]) => ({ nombre, total }))
+      .sort((a, b) => b.total - a.total);
+
     return {
-      anio,
+      anio: usaRango ? null : anio,
+      desde: f.desde ?? null,
+      hasta: f.hasta ?? null,
+      areaId: f.areaId ?? null,
       total: docs.length,
+      vencidasTotal: vencidas.length,
+      vencidasPorArea,
+      vencidasPorPersona,
       pendientes: docs.filter((d) => ([EstadoDocumento.REGISTRADO, EstadoDocumento.DERIVADO, EstadoDocumento.EN_ATENCION] as EstadoDocumento[]).includes(d.estado)).length,
       porEstado,
       porOrigen,

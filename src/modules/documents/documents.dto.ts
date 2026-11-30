@@ -1,6 +1,6 @@
 import { EstadoDocumento, OrigenDocumento, PrioridadDocumento } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsEnum, IsInt, IsOptional, IsString, Matches, Max, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 const TELEFONO = /^[0-9+ ()-]{6,20}$/;
 
@@ -15,17 +15,24 @@ export class CrearDocumentoDto {
   @IsOptional() @IsDateString() fechaMesaPartes?: string;
   @IsOptional() @IsString() numeroDocumento?: string;
   @IsOptional() @IsString() remitente?: string;
+  /** Remitente elegido del catálogo: si se indica, su nombre reemplaza el texto libre. */
+  @IsOptional() @IsString() institucionId?: string;
   @IsOptional() @IsString() destinatario?: string;
   @IsString() @MinLength(3, { message: 'El asunto es obligatorio' }) asunto: string;
   @IsOptional() @IsString() referencia?: string;
+  /** Oficio al que responde este documento (se vincula con el expediente original). */
+  @IsOptional() @IsString() respondeAId?: string;
   @IsOptional() @IsString() registroExterno?: string;
   @IsOptional() @IsString() numeroExpediente?: string;
   @IsOptional() @IsString() proveido?: string;
   @IsOptional() @IsString() observacion?: string;
+  /** Persona que firma el documento emitido. */
+  @IsOptional() @IsString() firmadoPor?: string;
   @IsOptional() @IsEnum(PrioridadDocumento) prioridad?: PrioridadDocumento;
   /** Contacto para avisar al usuario externo cuando su trámite avance. */
-  @IsOptional() @IsEmail({}, { message: 'El correo de contacto no es válido' }) correoContacto?: string;
-  @IsOptional() @Matches(TELEFONO, { message: 'El celular solo puede tener números, espacios y + - ( )' }) telefonoContacto?: string;
+  /** Vacío = quitar el dato de contacto. */
+  @ValidateIf((_, v) => !!v) @IsEmail({}, { message: 'El correo de contacto no es válido' }) correoContacto?: string;
+  @ValidateIf((_, v) => !!v) @Matches(TELEFONO, { message: 'El celular solo puede tener números, espacios y + - ( )' }) telefonoContacto?: string;
   /** Derivar a una oficina en el mismo paso del registro (lo usa Mesa de Partes). */
   @IsOptional() @IsString() derivarAAreaId?: string;
   @IsOptional() @IsString() indicaciones?: string;
@@ -48,9 +55,12 @@ export class ActualizarDocumentoDto {
   @IsOptional() @IsString() numeroExpediente?: string;
   @IsOptional() @IsString() proveido?: string;
   @IsOptional() @IsString() observacion?: string;
+  /** Persona que firma el documento emitido. */
+  @IsOptional() @IsString() firmadoPor?: string;
   @IsOptional() @IsEnum(PrioridadDocumento) prioridad?: PrioridadDocumento;
-  @IsOptional() @IsEmail({}, { message: 'El correo de contacto no es válido' }) correoContacto?: string;
-  @IsOptional() @Matches(TELEFONO, { message: 'El celular solo puede tener números, espacios y + - ( )' }) telefonoContacto?: string;
+  /** Vacío = quitar el dato de contacto. */
+  @ValidateIf((_, v) => !!v) @IsEmail({}, { message: 'El correo de contacto no es válido' }) correoContacto?: string;
+  @ValidateIf((_, v) => !!v) @Matches(TELEFONO, { message: 'El celular solo puede tener números, espacios y + - ( )' }) telefonoContacto?: string;
 }
 
 export class ListarDocumentosQuery {
@@ -76,7 +86,7 @@ export class DerivarDto {
   @IsOptional() @IsString() dispuestoPor?: string;
   /** Oficio que formaliza la derivación. */
   @IsOptional() @IsString() oficioReferencia?: string;
-  /** Días calendario para atender. Por defecto 3. */
+  /** Días hábiles para atender (sin sábados, domingos ni feriados). Por defecto 3. */
   @IsOptional() @IsInt() @Min(0) @Max(60) plazoDias?: number;
 }
 
@@ -106,6 +116,18 @@ export class DevolverDto {
 
 export class ListoDto {
   @IsBoolean() listo: boolean;
+}
+
+export class RetirarDto {
+  @IsString() @MinLength(5, { message: 'Indique el motivo para retirar la derivación (mínimo 5 caracteres)' }) motivo: string;
+}
+
+export class EntregaDto {
+  @IsString() @MinLength(3, { message: 'Indique el nombre de quien recoge el documento' }) recogidoPor: string;
+}
+
+export class ReabrirDto {
+  @IsString() @MinLength(5, { message: 'Indique el motivo para reabrir el documento (mínimo 5 caracteres)' }) motivo: string;
 }
 
 export class AnularDto {

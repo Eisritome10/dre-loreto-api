@@ -26,6 +26,8 @@ const falla = (t: string) => {
   faltas++;
   console.log(`  ✗ ${t}`);
 };
+/** Muestra una u otra línea según se cumpla la condición. */
+const verifica = (cumple: unknown, bien: string, mal: string) => (cumple ? ok(bien) : falla(mal));
 
 async function http(url: string, init?: RequestInit) {
   try {
@@ -53,24 +55,26 @@ async function api<T>(token: string, ruta: string, body?: unknown): Promise<T> {
 
 async function verificar() {
   console.log('Servicios');
-  (await http(`${API}/../docs`))?.ok ? ok(`API ${API}`) : falla(`API no responde en ${API}`);
-  (await http(WEB))?.ok ? ok(`Interfaz ${WEB}`) : falla(`La interfaz no responde en ${WEB} (docker compose up -d --build en dre-loreto-frontend)`);
-  (await http(`${MAIL}/api/v1/info`))?.ok ? ok(`Correo de pruebas ${MAIL}`) : falla(`Mailpit no responde en ${MAIL} (docker compose up -d mailpit)`);
+  // Sin sesión debe responder 401: así se comprueba la API aunque Swagger esté desactivado
+  verifica((await http(`${API}/auth/me`))?.status === 401, `API ${API}`, `API no responde en ${API}`);
+  verifica((await http(WEB))?.ok, `Interfaz ${WEB}`, `La interfaz no responde en ${WEB} (docker compose up -d --build en dre-loreto-frontend)`);
+  verifica((await http(`${MAIL}/api/v1/info`))?.ok, `Correo de pruebas ${MAIL}`, `Mailpit no responde en ${MAIL} (docker compose up -d mailpit)`);
 
   console.log('Usuarios de prueba');
   if (!PASSWORD) falla('Falta SEED_DEMO_PASSWORD en el .env');
-  for (const u of USUARIOS) (await login(u)) ? ok(u) : falla(`${u} no puede ingresar (ejecute npm run prisma:seed con SEED_DEMO_USERS=true)`);
+  for (const u of USUARIOS) verifica(await login(u), u, `${u} no puede ingresar (ejecute npm run prisma:seed con SEED_DEMO_USERS=true)`);
 
   console.log('Datos');
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     const infra = await prisma.documento.count({ where: { area: { codigo: 'OGAIE-EI' } } });
-    infra > 1000 ? ok(`${infra.toLocaleString('es-PE')} documentos de Infraestructura importados del Excel`) : falla('Faltan los documentos importados (npm run import:excel -- --dir "../DOCUMENTOS")');
+    verifica(infra > 1000, `${infra.toLocaleString('es-PE')} documentos de Infraestructura importados del Excel`, 'Faltan los documentos importados (npm run import:excel -- --dir "../DOCUMENTOS")');
     const buscado = await prisma.documento.count({ where: { area: { codigo: 'OGAIE-EI' }, numeroExpediente: '16975' } });
-    buscado ? ok('Documento de la tarea de búsqueda (IE 60778, aforo) disponible') : falla('Falta el documento de la tarea de búsqueda');
+    verifica(buscado > 0, 'Documento de la tarea de búsqueda (IE 60778, aforo) disponible', 'Falta el documento de la tarea de búsqueda');
     const sucios = await prisma.documento.count({ where: { origenImportacion: null } });
-    sucios === 0 ? ok('Sin documentos de pruebas anteriores') : console.log(`  · Hay ${sucios} documentos creados fuera de la importación. Use npm run prueba:reiniciar para empezar limpio.`);
+    if (sucios === 0) ok('Sin documentos de pruebas anteriores');
+    else console.log(`  · Hay ${sucios} documentos creados fuera de la importación. Use npm run prueba:reiniciar para empezar limpio.`);
   } finally {
     await prisma.$disconnect();
     await pool.end();

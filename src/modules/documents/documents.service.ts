@@ -8,9 +8,21 @@ import {
 import { EstadoDerivacion, EstadoDocumento, OrigenDocumento, Prisma, RolUsuario } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import { PrismaService } from '../../prisma/prisma.service';
+import { idsSinTildes } from '../../common/busqueda';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsuarioActual } from '../../common/auth.types';
+import {
+  ABIERTAS,
+  ESTADOS_CERRADOS,
+  PENDIENTES_O_ESPERA,
+  puedeEntregarse,
+  puedeMarcarseListo,
+  puedeRetirarDerivacion,
+  ROLES_CIERRE,
+  ROLES_GESTION,
+  tomaDerivacionesDeOficina,
+} from './documents.rules';
 import {
   ActualizarDocumentoDto,
   CircuitoDto,
@@ -29,16 +41,12 @@ import {
   parseFecha,
   semaforo,
   siguienteCorrelativo,
-  sumarDias,
+  diasHabilesEntre,
+  sumarDiasHabiles,
 } from './documents.util';
 
-/** Registran, derivan y anulan. Mesa de Partes solo registra y deriva los documentos externos. */
-const ROLES_GESTION: RolUsuario[] = [RolUsuario.ADMIN, RolUsuario.SECRETARIA, RolUsuario.DIRECTOR, RolUsuario.MESA_PARTES];
-/** Además archivan, numeran al firmar y arman circuitos de vistos buenos. */
-const ROLES_CIERRE: RolUsuario[] = [RolUsuario.ADMIN, RolUsuario.SECRETARIA, RolUsuario.DIRECTOR];
-const ESTADOS_CERRADOS: EstadoDocumento[] = [EstadoDocumento.ANULADO, EstadoDocumento.ARCHIVADO];
-const ABIERTAS: EstadoDerivacion[] = [EstadoDerivacion.PENDIENTE, EstadoDerivacion.RECIBIDA];
-const PENDIENTES_O_ESPERA: EstadoDerivacion[] = [...ABIERTAS, EstadoDerivacion.EN_ESPERA];
+
+const resumenVinculo = { id: true, anio: true, numeroRegistro: true, numeroDocumento: true, asunto: true, origen: true, estado: true } as const;
 
 const incluirLista = {
   tipoDocumento: { select: { id: true, codigo: true, nombre: true, prefijo: true, numeraAlFirmar: true, generaNumeracion: true } },
@@ -84,6 +92,12 @@ export class DocumentsService {
     private readonly notif: NotificationsService,
   ) {}
 
+  /** Fechas AAAA-MM-DD de los feriados: no cuentan para los plazos en días hábiles. */
+  async feriadosSet(cliente: Pick<PrismaService, 'feriado'> = this.prisma): Promise<Set<string>> {
+    const filas = await cliente.feriado.findMany({ select: { fecha: true } });
+    return new Set(filas.map((f) => f.fecha.toISOString().slice(0, 10)));
+  }
+
   /** Genera un código de seguimiento que no exista todavía. */
   private async codigoLibre(tx: Prisma.TransactionClient): Promise<string> {
     for (let i = 0; i < 10; i++) {
@@ -110,16 +124,18 @@ export class DocumentsService {
     };
   }
 
-  private filtros(u: UsuarioActual, q: ListarDocumentosQuery): Prisma.DocumentoWhereInput {
+  private async filtros(u: UsuarioActual, q: ListarDocumentosQuery): Promise<Prisma.DocumentoWhereInput> {
     const and: Prisma.DocumentoWhereInput[] = [this.alcance(u)];
     if (q.q?.trim()) {
       const t = q.q.trim();
-      const campos = ['asunto', 'remitente', 'destinatario', 'numeroDocumento', 'numeroExpediente', 'registroExterno', 'referencia'];
+      // Texto libre sin distinguir tildes ("Jose" encuentra "José")
+      const campos = ['asunto', 'remitente', 'destinatario', 'numeroDocumento', 'numeroExpediente', 'registroExterno', 'referencia', 'firmadoPor'];
+      const ids = await idsSinTildes(this.prisma, 'documentos', campos, t);
       // "1234/2026" busca el expediente 1234 del año 2026
       const exp = t.match(/^(\d{1,9})\s*[/-]\s*(\d{4})$/);
       and.push({
         OR: [
-          ...campos.map((c) => ({ [c]: { contains: t, mode: 'insensitive' as const } }) as Prisma.DocumentoWhereInput),
+          { id: { in: ids } },
           ...(/^\d{1,6}$/.test(t) ? [{ numeroRegistro: Number(t) }] : []),
           ...(exp ? [{ numeroExpediente: exp[1], anio: Number(exp[2]) }] : []),
         ],
@@ -140,7 +156,7 @@ export class DocumentsService {
   async listar(u: UsuarioActual, q: ListarDocumentosQuery) {
     const page = q.page ?? 1;
     const limit = q.limit ?? 20;
-    const where = this.filtros(u, q);
+    const where = await this.filtros(u, q);
     const [total, items] = await this.prisma.$transaction([
       this.prisma.documento.count({ where }),
       this.prisma.documento.findMany({
@@ -186,6 +202,9 @@ export class DocumentsService {
       ...doc,
       derivaciones: doc.derivaciones.map((d) => ({ ...d, semaforo: semaforo(d.fechaLimite, d.estado) })),
       historial,
+      /** Documento al que responde este oficio, y oficios que respondieron a este (solo los que el usuario puede ver). */
+      respondeA: doc.respondeAId ? await this.prisma.documento.findFirst({ where: { AND: [{ id: doc.respondeAId }, this.alcance(u)] }, select: resumenVinculo }) : null,
+      respuestas: await this.prisma.documento.findMany({ where: { AND: [{ respondeAId: id }, this.alcance(u)] }, select: resumenVinculo, orderBy: { numeroRegistro: 'asc' } }),
       ubicacionActual: ubicacionActual({
         ...doc,
         derivaciones: abierta ? [{ estado: abierta.estado, aArea: abierta.aArea, aUsuario: abierta.aUsuario }] : [],
@@ -214,7 +233,18 @@ export class DocumentsService {
     ]);
     if (!area) throw new BadRequestException('El área indicada no existe');
     if (!tipo || !tipo.activo) throw new BadRequestException('El tipo de documento no es válido');
-    if (d.origen === OrigenDocumento.EXTERNO && !d.remitente?.trim()) throw new BadRequestException('Indique el remitente');
+    // Solo se puede responder a un documento que el usuario puede ver
+    if (d.respondeAId) await this.visible(u, d.respondeAId);
+    // Remitente del catálogo: su nombre pasa a ser el remitente del documento
+    let remitente = d.remitente?.trim() || null;
+    let institucionId: string | null = null;
+    if (d.institucionId) {
+      const inst = await this.prisma.institucion.findUnique({ where: { id: d.institucionId } });
+      if (!inst || !inst.activo) throw new BadRequestException('El remitente elegido no existe o está inactivo');
+      remitente = inst.nombre;
+      institucionId = inst.id;
+    }
+    if (d.origen === OrigenDocumento.EXTERNO && !remitente) throw new BadRequestException('Indique el remitente');
     if (d.origen === OrigenDocumento.EMITIDO && !d.destinatario?.trim()) throw new BadRequestException('Indique el destinatario');
     if (u.rol === RolUsuario.MESA_PARTES && !d.derivarAAreaId) throw new BadRequestException('Indique la oficina a la que se deriva el documento');
     const destino = d.derivarAAreaId ? await this.prisma.area.findUnique({ where: { id: d.derivarAAreaId } }) : null;
@@ -230,7 +260,7 @@ export class DocumentsService {
           origen: OrigenDocumento.EXTERNO,
           estado: { not: EstadoDocumento.ANULADO },
           numeroDocumento: { equals: d.numeroDocumento.trim(), mode: 'insensitive' },
-          remitente: { equals: d.remitente!.trim(), mode: 'insensitive' },
+          remitente: { equals: remitente!, mode: 'insensitive' },
         },
         select: { id: true, numeroRegistro: true, fechaIngreso: true, asunto: true },
       });
@@ -243,6 +273,8 @@ export class DocumentsService {
       }
     }
 
+    const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     const creado = await this.prisma.$transaction(async (tx) => {
       const numeroRegistro = await siguienteCorrelativo(tx, claveRegistro(d.origen, areaId, anio));
       let numeroDocumento = d.numeroDocumento?.trim() || null;
@@ -268,10 +300,13 @@ export class DocumentsService {
           fechaIngreso,
           fechaDocumento: d.fechaDocumento ? parseFecha(d.fechaDocumento) : null,
           fechaMesaPartes: d.fechaMesaPartes ? parseFecha(d.fechaMesaPartes) : null,
-          remitente: d.remitente?.trim() || null,
+          remitente,
+          institucionId,
           destinatario: d.destinatario?.trim() || null,
           asunto: d.asunto.trim(),
           referencia: d.referencia?.trim() || null,
+          firmadoPor: d.firmadoPor?.trim() || null,
+          respondeAId: d.respondeAId ?? null,
           registroExterno: d.registroExterno?.trim() || null,
           numeroExpediente,
           proveido: d.proveido?.trim() || null,
@@ -291,7 +326,7 @@ export class DocumentsService {
       );
       if (destino) {
         const plazo = d.plazoDias ?? 3;
-        await tx.derivacion.create({
+        const nueva = await tx.derivacion.create({
           data: {
             documentoId: doc.id,
             deUsuarioId: u.id,
@@ -300,9 +335,10 @@ export class DocumentsService {
             indicaciones: d.indicaciones?.trim() || null,
             dispuestoPor: d.dispuestoPor?.trim() || null,
             oficioReferencia: d.oficioReferencia?.trim() || null,
-            fechaLimite: sumarDias(hoyLima(), plazo),
+            fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
           },
         });
+        avisar.push(nueva.id);
         await this.audit.registrar(
           { usuarioId: u.id, accion: 'DERIVAR', entidad: 'Documento', entidadId: doc.id, detalle: { aAreaId: destino.id, aArea: destino.codigo, plazoDias: plazo, alRegistrar: true } },
           tx,
@@ -311,6 +347,7 @@ export class DocumentsService {
       return doc;
     });
     this.notif.tramite('REGISTRADO', creado);
+    await this.avisarDerivaciones(avisar);
     return creado;
   }
 
@@ -321,10 +358,13 @@ export class DocumentsService {
     if (u.rol === RolUsuario.ESPECIALISTA && doc.creadoPorId !== u.id && doc.responsableId !== u.id) {
       throw new ForbiddenException('Solo puede modificar documentos suyos');
     }
+    if (d.numeroDocumento !== undefined && d.numeroDocumento.trim() !== (doc.numeroDocumento ?? '') && (doc.correlativo !== null || doc.numeradoEn)) {
+      throw new BadRequestException('El número de este documento ya fue asignado y no se modifica. Para corregirlo, anule el documento y registre otro.');
+    }
     const data: Prisma.DocumentoUpdateInput = {};
     const cambios: Record<string, { antes: unknown; despues: unknown }> = {};
     const limpiar = (v?: string) => (v === undefined ? undefined : v.trim() || null);
-    const campos = ['numeroDocumento', 'remitente', 'destinatario', 'referencia', 'registroExterno', 'numeroExpediente', 'proveido', 'observacion', 'correoContacto', 'telefonoContacto'] as const;
+    const campos = ['numeroDocumento', 'remitente', 'destinatario', 'referencia', 'registroExterno', 'numeroExpediente', 'proveido', 'observacion', 'firmadoPor', 'correoContacto', 'telefonoContacto'] as const;
     for (const c of campos) {
       const nuevo = limpiar(d[c]);
       if (nuevo !== undefined && nuevo !== doc[c]) {
@@ -368,6 +408,9 @@ export class DocumentsService {
     if (d.aUsuarioId) {
       const dest = await this.prisma.usuario.findUnique({ where: { id: d.aUsuarioId } });
       if (!dest || !dest.activo) throw new BadRequestException('El usuario destino no existe o está inactivo');
+      if (dest.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+      // Si se indica oficina y persona, la persona debe ser de esa oficina: si no, el trámite queda en un lugar incoherente
+      if (d.aAreaId && dest.areaId !== d.aAreaId) throw new BadRequestException('La persona elegida no pertenece a la oficina indicada');
       aAreaId = aAreaId ?? dest.areaId;
       destinoPersona = `${dest.nombres} ${dest.apellidos}`;
     }
@@ -375,6 +418,8 @@ export class DocumentsService {
     const destinoTexto = [destinoPersona, destinoArea?.codigo].filter(Boolean).join(' · ');
     const primeraDerivacion = doc.estado === EstadoDocumento.REGISTRADO;
     const plazo = d.plazoDias ?? 3;
+    const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       // Quien pasa el documento a otra persona termina su propia parte: la derivación que tenía abierta
       // (dirigida a él o a su oficina) queda atendida, para que el documento no quede "colgado" en la oficina anterior.
@@ -382,14 +427,14 @@ export class DocumentsService {
         documentoId: id,
         estado: { in: ABIERTAS },
         esVistoBueno: false,
-        OR: [{ aUsuarioId: u.id }, ...(u.areaId ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
+        OR: [{ aUsuarioId: u.id }, ...(u.areaId && tomaDerivacionesDeOficina(u.rol) ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
       };
       await tx.derivacion.updateMany({ where: { ...propias, fechaRecepcion: null }, data: { fechaRecepcion: new Date() } });
       await tx.derivacion.updateMany({
         where: propias,
         data: { estado: EstadoDerivacion.ATENDIDA, respuesta: `Derivado a ${destinoTexto || 'otra oficina'}`, fechaAtencion: new Date() },
       });
-      await tx.derivacion.create({
+      const nueva = await tx.derivacion.create({
         data: {
           documentoId: id,
           deUsuarioId: u.id,
@@ -399,9 +444,10 @@ export class DocumentsService {
           indicaciones: d.indicaciones?.trim() || null,
           dispuestoPor: d.dispuestoPor?.trim() || null,
           oficioReferencia: d.oficioReferencia?.trim() || null,
-          fechaLimite: sumarDias(hoyLima(), plazo),
+          fechaLimite: sumarDiasHabiles(hoyLima(), plazo, feriados),
         },
       });
+      avisar.push(nueva.id);
       await tx.documento.update({
         where: { id },
         data: { estado: EstadoDocumento.DERIVADO, responsableId: d.aUsuarioId ?? null },
@@ -417,6 +463,7 @@ export class DocumentsService {
         tx,
       );
     });
+    await this.avisarDerivaciones(avisar);
     if (primeraDerivacion) {
       const [full, destino] = await Promise.all([
         this.prisma.documento.findUnique({ where: { id }, include: incluirLista }),
@@ -442,11 +489,25 @@ export class DocumentsService {
     if (new Set(ids).size !== ids.length) throw new BadRequestException('Una oficina no puede repetirse en el circuito');
     const areas = await this.prisma.area.findMany({ where: { id: { in: ids }, activo: true } });
     if (areas.length !== ids.length) throw new BadRequestException('Alguna oficina del circuito no existe o está inactiva');
+    // Cada persona indicada debe estar activa, poder recibir y ser de la oficina de su paso
+    const idsPersonas = d.pasos.filter((p) => p.aUsuarioId).map((p) => p.aUsuarioId!);
+    if (idsPersonas.length) {
+      const personas = await this.prisma.usuario.findMany({ where: { id: { in: idsPersonas } } });
+      for (const p of d.pasos) {
+        if (!p.aUsuarioId) continue;
+        const x = personas.find((y) => y.id === p.aUsuarioId);
+        if (!x || !x.activo) throw new BadRequestException('Alguna persona del circuito no existe o está inactiva');
+        if (x.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+        if (x.areaId !== p.aAreaId) throw new BadRequestException(`${x.nombres} ${x.apellidos} no pertenece a la oficina de su paso`);
+      }
+    }
     const plazo = d.plazoDias ?? 3;
     const base = hoyLima();
+    const feriados = await this.feriadosSet();
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       for (const [i, paso] of d.pasos.entries()) {
-        await tx.derivacion.create({
+        const nueva = await tx.derivacion.create({
           data: {
             documentoId: id,
             deUsuarioId: u.id,
@@ -459,9 +520,10 @@ export class DocumentsService {
             indicaciones: d.indicaciones?.trim() || 'Visto bueno',
             dispuestoPor: d.dispuestoPor?.trim() || null,
             oficioReferencia: d.oficioReferencia?.trim() || null,
-            fechaLimite: sumarDias(base, plazo),
+            fechaLimite: sumarDiasHabiles(base, plazo, feriados),
           },
         });
+        avisar.push(nueva.id);
       }
       await tx.documento.update({ where: { id }, data: { estado: EstadoDocumento.DERIVADO, responsableId: d.pasos[0].aUsuarioId ?? null } });
       await this.audit.registrar(
@@ -469,24 +531,55 @@ export class DocumentsService {
         tx,
       );
     });
+    await this.avisarDerivaciones(avisar);
     return this.obtener(u, id);
   }
 
+  /**
+   * Avisa por correo a quien recibe una derivación pendiente: a la persona, o a la secretaría de la oficina si no hay persona.
+   * Se llama después de confirmar la transacción, así no se avisa por algo que no quedó guardado.
+   */
+  private async avisarDerivaciones(ids: string[]) {
+    if (!ids.length) return;
+    const pendientes = await this.prisma.derivacion.findMany({
+      where: { id: { in: ids }, estado: EstadoDerivacion.PENDIENTE },
+      include: { documento: { include: { tipoDocumento: { select: { nombre: true } } } }, aUsuario: true, aArea: true },
+    });
+    for (const der of pendientes) {
+      const destinatarios = der.aUsuario
+        ? [der.aUsuario]
+        : der.aAreaId
+          ? await this.prisma.usuario.findMany({ where: { areaId: der.aAreaId, rol: RolUsuario.SECRETARIA, activo: true } })
+          : [];
+      const ref = der.documento.numeroDocumento ?? `${der.documento.tipoDocumento.nombre} N° ${der.documento.numeroRegistro}/${der.documento.anio}`;
+      this.notif.derivadoAFuncionarios(
+        destinatarios.map((x) => x.email),
+        {
+          documentoId: der.documentoId,
+          ref,
+          oficina: der.aArea?.codigo ?? 'su oficina',
+          plazo: der.fechaLimite ? der.fechaLimite.toISOString().slice(0, 10).split('-').reverse().join('/') : null,
+        },
+      );
+    }
+  }
+
   /** Activa el siguiente paso de un circuito, conservando la duración del plazo que se le dio. */
-  private async activarSiguientePaso(tx: Prisma.TransactionClient, documentoId: string, usuarioId: string) {
+  private async activarSiguientePaso(tx: Prisma.TransactionClient, documentoId: string, usuarioId: string): Promise<string | null> {
     const siguiente = await tx.derivacion.findFirst({
       where: { documentoId, estado: EstadoDerivacion.EN_ESPERA },
       orderBy: { orden: 'asc' },
     });
-    if (!siguiente) return false;
-    const duracion = siguiente.fechaLimite ? Math.max(0, Math.round((siguiente.fechaLimite.getTime() - parseFecha(siguiente.fecha).getTime()) / 86400000)) : 3;
+    if (!siguiente) return null;
+    const feriados = await this.feriadosSet(tx);
+    const duracion = siguiente.fechaLimite ? diasHabilesEntre(parseFecha(siguiente.fecha), siguiente.fechaLimite, feriados) : 3;
     await tx.derivacion.update({
       where: { id: siguiente.id },
-      data: { estado: EstadoDerivacion.PENDIENTE, fecha: new Date(), fechaLimite: sumarDias(hoyLima(), duracion) },
+      data: { estado: EstadoDerivacion.PENDIENTE, fecha: new Date(), fechaLimite: sumarDiasHabiles(hoyLima(), duracion, feriados) },
     });
     await tx.documento.update({ where: { id: documentoId }, data: { estado: EstadoDocumento.DERIVADO, responsableId: siguiente.aUsuarioId ?? null } });
     await this.audit.registrar({ usuarioId, accion: 'PASO_ACTIVADO', entidad: 'Documento', entidadId: documentoId, detalle: { orden: siguiente.orden, aAreaId: siguiente.aAreaId } }, tx);
-    return true;
+    return siguiente.id;
   }
 
   /** Bandeja del usuario: lo que le derivaron a él o a su área y aún no se atiende. */
@@ -494,7 +587,8 @@ export class DocumentsService {
     const items = await this.prisma.derivacion.findMany({
       where: {
         estado: { in: ABIERTAS },
-        OR: [{ aUsuarioId: u.id }, ...(u.areaId ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
+        // Lo dirigido a una oficina sin persona lo toma la secretaría o mesa de partes, no el especialista
+        OR: [{ aUsuarioId: u.id }, ...(u.areaId && tomaDerivacionesDeOficina(u.rol) ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
         documento: { estado: { notIn: ESTADOS_CERRADOS } },
       },
       include: {
@@ -509,7 +603,7 @@ export class DocumentsService {
   private async derivacionPropia(u: UsuarioActual, derivacionId: string) {
     const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId }, include: { documento: true } });
     if (!der) throw new NotFoundException('No se encontró la derivación');
-    const destinatario = der.aUsuarioId === u.id || (!der.aUsuarioId && !!u.areaId && der.aAreaId === u.areaId);
+    const destinatario = der.aUsuarioId === u.id || (!der.aUsuarioId && !!u.areaId && der.aAreaId === u.areaId && tomaDerivacionesDeOficina(u.rol));
     if (!destinatario && u.rol !== RolUsuario.ADMIN && u.rol !== RolUsuario.DIRECTOR) {
       throw new ForbiddenException('Esta derivación no está dirigida a usted');
     }
@@ -536,6 +630,7 @@ export class DocumentsService {
       throw new BadRequestException('Esta derivación ya fue atendida o devuelta, o aún no es su turno');
     }
     let atendidoCompleto = false;
+    const avisar: string[] = [];
     await this.prisma.$transaction(async (tx) => {
       await tx.derivacion.update({
         where: { id: der.id },
@@ -549,13 +644,18 @@ export class DocumentsService {
       });
       await this.audit.registrar({ usuarioId: u.id, accion: 'ATENDER', entidad: 'Documento', entidadId: der.documentoId, detalle: { derivacionId, respuesta, vistoBueno: der.esVistoBueno } }, tx);
       // En un circuito, terminar un paso activa el siguiente; el documento solo queda atendido al terminar el último
-      if (await this.activarSiguientePaso(tx, der.documentoId, u.id)) return;
+      const activado = await this.activarSiguientePaso(tx, der.documentoId, u.id);
+      if (activado) {
+        avisar.push(activado);
+        return;
+      }
       const abiertas = await tx.derivacion.count({ where: { documentoId: der.documentoId, id: { not: der.id }, estado: { in: ABIERTAS } } });
       if (!abiertas) {
         await tx.documento.update({ where: { id: der.documentoId }, data: { estado: EstadoDocumento.ATENDIDO } });
         atendidoCompleto = true;
       }
     });
+    await this.avisarDerivaciones(avisar);
     if (atendidoCompleto) {
       const full = await this.prisma.documento.findUnique({ where: { id: der.documentoId }, include: incluirLista });
       if (full) this.notif.tramite('ATENDIDO', full);
@@ -621,6 +721,10 @@ export class DocumentsService {
     const doc = await this.visible(u, id);
     if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede marcar documentos como listos');
     if (doc.estado === EstadoDocumento.ANULADO) throw new BadRequestException('El documento está anulado');
+    if (!listo && doc.entregadoEn) throw new BadRequestException('El documento ya fue entregado; no se le quita la marca de listo');
+    if (listo && !puedeMarcarseListo(doc.estado)) {
+      throw new BadRequestException('Solo puede marcarse como listo para recoger un documento ya atendido');
+    }
     if (doc.listoParaRecoger === listo) return this.obtener(u, id);
     await this.prisma.$transaction(async (tx) => {
       await tx.documento.update({ where: { id }, data: { listoParaRecoger: listo, listoEn: listo ? new Date() : null } });
@@ -646,6 +750,58 @@ export class DocumentsService {
     return this.obtener(u, id);
   }
 
+  /** Quien derivó retira una derivación que el destinatario aún no recibió. Si era lo último abierto, el documento vuelve a Registrado. */
+  async retirar(u: UsuarioActual, derivacionId: string, motivo: string) {
+    const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId } });
+    if (!der) throw new NotFoundException('No se encontró la derivación');
+    if (der.estado !== EstadoDerivacion.PENDIENTE) throw new BadRequestException('Solo se retira una derivación que aún no fue recibida');
+    if (!puedeRetirarDerivacion(u, der)) throw new ForbiddenException('Solo quien derivó o la jefatura de esa oficina puede retirar esta derivación');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.derivacion.update({
+        where: { id: der.id },
+        data: { estado: EstadoDerivacion.DEVUELTA, respuesta: `Retirada por quien derivó: ${motivo.trim()}`, fechaAtencion: new Date() },
+      });
+      const abiertas = await tx.derivacion.count({ where: { documentoId: der.documentoId, id: { not: der.id }, estado: { in: PENDIENTES_O_ESPERA } } });
+      if (!abiertas) {
+        await tx.documento.update({ where: { id: der.documentoId }, data: { estado: EstadoDocumento.REGISTRADO, responsableId: null } });
+      }
+      await this.audit.registrar({ usuarioId: u.id, accion: 'RETIRAR', entidad: 'Documento', entidadId: der.documentoId, detalle: { derivacionId, motivo: motivo.trim() } }, tx);
+    });
+    return { ok: true };
+  }
+
+  /** Entrega del documento al ciudadano en mesa de partes: queda la fecha y el nombre de quien recoge. */
+  async entregar(u: UsuarioActual, id: string, recogidoPor: string) {
+    if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede registrar entregas');
+    const doc = await this.visible(u, id);
+    if (!puedeEntregarse(doc.estado, doc.listoParaRecoger, !!doc.entregadoEn)) {
+      throw new BadRequestException('Solo se entrega un documento atendido, marcado como listo y aún no entregado');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.documento.update({ where: { id }, data: { entregadoEn: new Date(), entregadoA: recogidoPor.trim() } });
+      await this.audit.registrar({ usuarioId: u.id, accion: 'ENTREGAR', entidad: 'Documento', entidadId: id, detalle: { recogidoPor: recogidoPor.trim() } }, tx);
+    });
+    return this.obtener(u, id);
+  }
+
+  /** Reabre un documento atendido o archivado por error: vuelve a "Registrado" para que se derive de nuevo. */
+  async reabrir(u: UsuarioActual, id: string, motivo: string) {
+    const doc = await this.visible(u, id);
+    if (!ROLES_CIERRE.includes(u.rol)) throw new ForbiddenException('No puede reabrir documentos');
+    if (doc.estado !== EstadoDocumento.ATENDIDO && doc.estado !== EstadoDocumento.ARCHIVADO) {
+      throw new BadRequestException('Solo se reabre un documento atendido o archivado');
+    }
+    if (doc.entregadoEn) throw new BadRequestException('El documento ya fue entregado al ciudadano y no se reabre');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.documento.update({
+        where: { id },
+        data: { estado: EstadoDocumento.REGISTRADO, responsableId: null, listoParaRecoger: false, listoEn: null },
+      });
+      await this.audit.registrar({ usuarioId: u.id, accion: 'REABRIR', entidad: 'Documento', entidadId: id, detalle: { motivo: motivo.trim(), estadoAnterior: doc.estado } }, tx);
+    });
+    return this.obtener(u, id);
+  }
+
   /** Anula el documento. Su número queda registrado y no se reutiliza (trazabilidad del correlativo). */
   async anular(u: UsuarioActual, id: string, motivo: string) {
     const doc = await this.visible(u, id);
@@ -664,7 +820,7 @@ export class DocumentsService {
 
   async exportar(u: UsuarioActual, q: ListarDocumentosQuery) {
     const docs = await this.prisma.documento.findMany({
-      where: this.filtros(u, q),
+      where: await this.filtros(u, q),
       include: { ...incluirLista, ...incluirUbicacion },
       orderBy: [{ fechaIngreso: 'asc' }, { numeroRegistro: 'asc' }],
       take: 20000,

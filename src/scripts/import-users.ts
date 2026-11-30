@@ -26,7 +26,7 @@ async function main() {
   const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     const areas = new Map((await prisma.area.findMany()).map((a) => [a.codigo, a.id]));
-    const filas = fs.readFileSync(file, 'utf8').replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+    const filas = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim());
     const separador = filas[0].includes(';') ? ';' : ',';
     const [cab, ...datos] = filas.map((l) => l.split(separador).map((c) => c.trim()));
     const col = (f: string[], n: string) => f[cab.indexOf(n)] ?? '';

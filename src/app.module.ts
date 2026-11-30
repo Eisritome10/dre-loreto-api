@@ -12,6 +12,9 @@ import { DocumentsModule } from './modules/documents/documents.module';
 import { AttachmentsModule } from './modules/attachments/attachments.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { PublicModule } from './modules/public/public.module';
+import { NumeracionModule } from './modules/numeracion/numeracion.module';
+import { FeriadosModule } from './modules/feriados/feriados.module';
+import { InstitucionesModule } from './modules/instituciones/instituciones.module';
 import { JwtAuthGuard, RolesGuard } from './common/guards';
 
 function validateEnv(env: Record<string, unknown>) {
@@ -35,6 +38,9 @@ function validateEnv(env: Record<string, unknown>) {
     AttachmentsModule,
     DashboardModule,
     PublicModule,
+    NumeracionModule,
+    FeriadosModule,
+    InstitucionesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

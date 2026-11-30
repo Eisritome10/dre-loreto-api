@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en el archivo .env}
       POSTGRES_DB: dre_loreto
     ports:
       - "5433:5432"
@@ -34,13 +34,31 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_DB: dre_loreto
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en el archivo .env}
       SCHEDULE: "@daily"
       BACKUP_KEEP_DAYS: 7
       BACKUP_KEEP_WEEKS: 4
       BACKUP_KEEP_MONTHS: 6
       HEALTHCHECK_PORT: 8080
     volumes:
+      - ./backups:/backups
+
+  # Respaldo diario de los adjuntos (PDF/JPG/PNG) en ./backups, 7 días. La base se respalda aparte.
+  backup-uploads:
+    container_name: dre-loreto-backup-uploads
+    image: alpine:3.20
+    restart: unless-stopped
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          tar czf /backups/uploads-$(date +%F).tgz -C /uploads .
+          find /backups -name 'uploads-*.tgz' -mtime +7 -delete
+          sleep 86400
+        done
+    volumes:
+      - uploads_data:/uploads:ro
       - ./backups:/backups
 
   # Servidor de correo de pruebas: captura los avisos y los muestra en http://localhost:8025
@@ -65,17 +83,19 @@ services:
       NODE_ENV: production
       PORT: 3000
       CORS_ORIGIN: http://localhost:5174,http://localhost:8080
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dre_loreto
-      JWT_SECRET: ${JWT_SECRET:-cambia-este-secreto-local-de-al-menos-32-caracteres}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en el archivo .env}@postgres:5432/dre_loreto
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en el archivo .env (mínimo 32 caracteres)}
       JWT_EXPIRES_IN: 8h
       UPLOADS_DIR: /app/uploads
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
       PUBLIC_CONSULTA_URL: http://localhost:8080/consulta
+      APP_URL: http://localhost:8080
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@drel.local}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin2026!Local}
-      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
-      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-Demo2026!Local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Defina SEED_ADMIN_PASSWORD en el archivo .env}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
     ports:
       - "3000:3000"
     volumes:

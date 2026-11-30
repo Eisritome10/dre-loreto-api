@@ -57,7 +57,8 @@ export class PublicController {
       },
     });
     if (!d) return null;
-    const listo = d.listoParaRecoger && d.estado !== 'ANULADO';
+    const entregado = !!d.entregadoEn;
+    const listo = d.listoParaRecoger && d.estado !== 'ANULADO' && !entregado;
     return {
       codigoSeguimiento: d.codigoSeguimiento,
       numeroExpediente: d.numeroExpediente,
@@ -70,7 +71,8 @@ export class PublicController {
       listoParaRecoger: listo,
       listoEn: listo ? d.listoEn : null,
       ubicacionActual: d.derivaciones.filter((m) => m.estado === 'PENDIENTE' || m.estado === 'RECIBIDA').at(-1)?.aArea?.nombre ?? d.area.nombre,
-      estadoTexto: listo ? 'Listo para recoger' : (ETIQUETA_ESTADO[d.estado] ?? d.estado),
+      estadoTexto: entregado ? 'Entregado al ciudadano' : listo ? 'Listo para recoger' : (ETIQUETA_ESTADO[d.estado] ?? d.estado),
+      entregadoEn: entregado ? d.entregadoEn : null,
       movimientos: d.derivaciones.map((m) => ({
         fecha: m.fecha,
         descripcion: `Derivado a ${m.aArea?.nombre ?? 'un especialista'}`,

@@ -49,6 +49,8 @@ export class AttachmentsService {
     if ((await this.prisma.adjunto.count({ where: { documentoId } })) >= MAX_POR_DOCUMENTO) {
       throw new BadRequestException(`Un documento admite hasta ${MAX_POR_DOCUMENTO} archivos`);
     }
+    // Los caracteres de control se eliminan a propósito del nombre de archivo
+    // eslint-disable-next-line no-control-regex
     const nombreOriginal = Buffer.from(archivo.originalname, 'latin1').toString('utf8').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 150) || `documento${tipo.ext}`;
     const carpeta = path.join(this.dir, String(new Date().getUTCFullYear()));
     const guardado = `${randomUUID()}${tipo.ext}`;

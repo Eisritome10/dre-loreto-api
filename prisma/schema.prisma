@@ -116,6 +116,41 @@ model TipoDocumento {
 }
 
 /// Contador atómico. Clave: REG:<origen>:<areaId>:<anio> o DOC:<tipoId>:<areaId>:<anio>
+/// Feriados que no cuentan como días hábiles para los plazos (sábados y domingos ya se excluyen)
+model Feriado {
+  id          String   @id @default(uuid())
+  fecha       DateTime @unique @db.Date
+  descripcion String
+  creadoEn    DateTime @default(now())
+
+  @@map("feriados")
+}
+
+/// Catálogo de instituciones educativas y personas que envían documentos (en lugar de texto libre)
+model Institucion {
+  id            String           @id @default(uuid())
+  tipo          TipoRemitente    @default(INSTITUCION)
+  nombre        String
+  /// Código modular del local escolar (7 dígitos)
+  codigoModular String?          @unique
+  /// RUC de la institución (11 dígitos)
+  ruc           String?          @unique
+  /// DNI de la persona natural (8 dígitos)
+  dni           String?          @unique
+  activo        Boolean          @default(true)
+  creadoEn      DateTime         @default(now())
+  actualizadoEn DateTime         @updatedAt
+  documentos    Documento[]
+
+  @@index([nombre])
+  @@map("instituciones")
+}
+
+enum TipoRemitente {
+  INSTITUCION
+  PERSONA
+}
+
 model Correlativo {
   clave  String @id
   ultimo Int    @default(0)
@@ -162,6 +197,18 @@ model Documento {
   /// El documento ya puede recogerse en mesa de partes
   listoParaRecoger  Boolean            @default(false)
   listoEn           DateTime?
+  /// Entrega al ciudadano en mesa de partes: cuándo y a quién (nombre de quien recoge)
+  entregadoEn       DateTime?
+  entregadoA        String?
+  /// Oficio de respuesta: el documento al que responde (vínculo entre el expediente y su respuesta)
+  respondeAId       String?
+  /// Persona que firma el documento emitido (se muestra en el documento y en el registro)
+  firmadoPor        String?
+  respondeA         Documento?  @relation("RespuestaA", fields: [respondeAId], references: [id])
+  respuestas        Documento[] @relation("RespuestaA")
+  /// Remitente elegido del catálogo (el nombre queda copiado en `remitente`)
+  institucionId     String?
+  institucion       Institucion? @relation(fields: [institucionId], references: [id])
 
   estado          EstadoDocumento    @default(REGISTRADO)
   prioridad       PrioridadDocumento @default(NORMAL)
@@ -185,6 +232,8 @@ model Documento {
   @@unique([tipoDocumentoId, areaId, anio, correlativo])
   @@unique([origenImportacion])
   @@index([fechaIngreso])
+  @@index([respondeAId])
+  @@index([institucionId])
   @@index([estado])
   @@index([numeroExpediente])
   @@index([responsableId])
