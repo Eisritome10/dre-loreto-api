@@ -72,9 +72,24 @@ export class DashboardService {
     const dias = atendidas.map((d) => (d.fechaAtencion!.getTime() - d.fecha.getTime()) / 86400000);
     const tiempoPromedioAtencionDias = dias.length ? Math.round((dias.reduce((a, b) => a + b, 0) / dias.length) * 10) / 10 : null;
 
+    // Derivaciones abiertas cuyo plazo ya venció, por oficina y por persona responsable
+    const vencidas = await this.prisma.derivacion.findMany({
+      where: { estado: { in: [EstadoDerivacion.PENDIENTE, EstadoDerivacion.RECIBIDA] }, fechaLimite: { lt: hoyLima() }, documento: where },
+      select: { aArea: { select: { codigo: true } }, aUsuario: { select: { nombres: true, apellidos: true } } },
+    });
+    const vencidasPorArea = Object.entries(contar(vencidas.map((v) => v.aArea?.codigo ?? 'Sin oficina')))
+      .map(([nombre, total]) => ({ nombre, total }))
+      .sort((a, b) => b.total - a.total);
+    const vencidasPorPersona = Object.entries(contar(vencidas.map((v) => (v.aUsuario ? `${v.aUsuario.nombres} ${v.aUsuario.apellidos}` : 'Sin persona asignada'))))
+      .map(([nombre, total]) => ({ nombre, total }))
+      .sort((a, b) => b.total - a.total);
+
     return {
       anio,
       total: docs.length,
+      vencidasTotal: vencidas.length,
+      vencidasPorArea,
+      vencidasPorPersona,
       pendientes: docs.filter((d) => ([EstadoDocumento.REGISTRADO, EstadoDocumento.DERIVADO, EstadoDocumento.EN_ATENCION] as EstadoDocumento[]).includes(d.estado)).length,
       porEstado,
       porOrigen,
