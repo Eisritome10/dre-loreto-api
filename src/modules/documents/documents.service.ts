@@ -744,6 +744,7 @@ export class DocumentsService {
     const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId } });
     if (!der) throw new NotFoundException('No se encontró la derivación');
     if (der.estado !== EstadoDerivacion.PENDIENTE) throw new BadRequestException('Solo se retira una derivación que aún no fue recibida');
+    if (der.esVistoBueno) throw new BadRequestException('Un visto bueno no se retira: la oficina que lo tiene puede devolverlo, o se anula el documento');
     if (!puedeRetirarDerivacion(u, der)) throw new ForbiddenException('Solo quien derivó o la jefatura de esa oficina puede retirar esta derivación');
     await this.prisma.$transaction(async (tx) => {
       await tx.derivacion.update({

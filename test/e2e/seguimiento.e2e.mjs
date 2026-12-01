@@ -170,6 +170,8 @@ r = await req('POST', `/documents/${B.id}/route`, t.secInfra, { pasos: [{ aAreaI
 ok('arma el circuito', r.status < 300, `status ${r.status}`);
 d = await situacion(B.id, t.secInfra);
 ok('el primer paso está PENDIENTE y el segundo EN_ESPERA', d.derivaciones.find((x) => x.orden === 1)?.estado === 'PENDIENTE' && d.derivaciones.find((x) => x.orden === 2)?.estado === 'EN_ESPERA');
+r = await req('POST', `/derivations/${d.derivaciones.find((x) => x.orden === 1).id}/withdraw`, t.secInfra, { motivo: 'Intento de retirar un visto bueno' });
+ok('un visto bueno NO se retira, y el mensaje lo explica', r.status === 400 && /visto bueno no se retira/i.test(r.data?.message ?? ''), `status ${r.status}`);
 r = await req('POST', `/documents/${B.id}/number`, t.secInfra);
 ok('no se numera mientras el circuito está abierto', r.status === 400, `status ${r.status}`);
 

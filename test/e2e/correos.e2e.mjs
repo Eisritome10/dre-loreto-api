@@ -45,23 +45,21 @@ try {
 }
 
 /** Correos recibidos por una dirección; reintenta porque el envío es asíncrono. */
-async function correosDe(direccion, esperados = 1, intentos = 12) {
+async function correosDe(direccion, esperados = 1, intentos = 30) {
+  const buscar = async () => (await (await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${direccion}`)}`)).json()).messages ?? [];
+  let mensajes = [];
   for (let i = 0; i < intentos; i++) {
-    const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${direccion}`)}`);
-    const j = await r.json();
-    if ((j.messages?.length ?? 0) >= esperados) {
-      return Promise.all(
-        j.messages.map(async (m) => {
-          const d = await (await fetch(`${MAILPIT}/api/v1/message/${m.ID}`)).json();
-          return { asunto: d.Subject, texto: d.Text ?? '', html: d.HTML ?? '' };
-        }),
-      );
-    }
+    mensajes = await buscar();
+    if (mensajes.length >= esperados) break;
     await new Promise((res) => setTimeout(res, 500));
   }
-  const r = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:${direccion}`)}`);
-  const j = await r.json();
-  return Promise.all((j.messages ?? []).map(async (m) => ({ asunto: m.Subject, texto: '', html: '' })));
+  // Siempre se devuelve el contenido completo, aunque lleguen menos correos de los esperados
+  return Promise.all(
+    mensajes.map(async (m) => {
+      const d = await (await fetch(`${MAILPIT}/api/v1/message/${m.ID}`)).json();
+      return { asunto: d.Subject, texto: d.Text ?? '', html: d.HTML ?? '' };
+    }),
+  );
 }
 
 /** Espera el correo que contiene `texto`; el buzón puede tener avisos anteriores a la misma dirección. */
