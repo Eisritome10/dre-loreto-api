@@ -77,12 +77,12 @@ async function esperarCorreo(direccion, texto, intentos = 20) {
 }
 
 const sec = await login('secretaria.infra');
-const esp = await login('especialista.infra');
+const dir = await login('director');
 const tipos = (await req('GET', '/document-types', sec)).data;
 const areas = (await req('GET', '/areas', sec)).data;
 const usuarios = (await req('GET', '/users/options', sec)).data;
 const infra = areas.find((a) => a.codigo === 'OGAIE-EI');
-const espInfra = usuarios.find((u) => u.areaId === infra.id && u.rol === 'ESPECIALISTA');
+const dirDgp = usuarios.find((u) => u.rol === 'DIRECTOR');
 const sufijo = String(Date.now()).slice(-6);
 const ciudadano = `ciudadano.${sufijo}@ejemplo.pe`;
 const asuntoSecreto = `Asunto reservado ${sufijo}`;
@@ -99,24 +99,24 @@ ok('el correo trae el código de seguimiento', !!m1 && m1.texto.includes(doc.cod
 ok('el correo trae el enlace de consulta con el código', !!m1 && m1.texto.includes(`/consulta?codigo=${doc.codigoSeguimiento}`));
 ok('el correo NO muestra el asunto ni el remitente', !!m1 && !m1.texto.includes(asuntoSecreto) && !m1.texto.includes(remitenteSecreto) && !m1.html.includes(asuntoSecreto) && !m1.html.includes(remitenteSecreto));
 
-r = await req('POST', `/documents/${doc.id}/derive`, sec, { aUsuarioId: espInfra.id, plazoDias: 3, indicaciones: 'Atender' });
-ok('se deriva al especialista', r.status < 300, `status ${r.status}`);
+r = await req('POST', `/documents/${doc.id}/derive`, sec, { aUsuarioId: dirDgp.id, plazoDias: 3, indicaciones: 'Atender' });
+ok('se deriva al director', r.status < 300, `status ${r.status}`);
 mails = await correosDe(ciudadano, 2);
 ok('en la primera derivación, el ciudadano recibe "Su trámite está en atención"', mails.some((m) => /en atención/.test(m.asunto)), mails.map((m) => m.asunto).join(' | '));
 
 console.log('\n════════ Correo al funcionario al que le derivan ════════');
-const { m: mf, recibidos: f } = await esperarCorreo('especialista.infra@drel.local', `/documentos/${doc.id}`);
-ok('el especialista recibe el aviso de derivación', !!mf, f.map((m) => m.asunto).slice(0, 3).join(' | '));
+const { m: mf, recibidos: f } = await esperarCorreo('director@drel.local', `/documentos/${doc.id}`);
+ok('el director recibe el aviso de derivación', !!mf, f.map((m) => m.asunto).slice(0, 3).join(' | '));
 ok('el aviso trae el enlace directo al documento', !!mf && mf.texto.includes(`${APP_URL}/documentos/${doc.id}`));
 ok('el aviso trae el plazo', !!mf && /Plazo para atender/.test(mf.texto));
 ok('el aviso NO muestra el asunto ni el remitente', !!mf && !mf.texto.includes(asuntoSecreto) && !mf.texto.includes(remitenteSecreto));
 
 console.log('\n════════ Atendido y listo ════════');
-const bandeja = (await req('GET', '/documents/inbox', esp)).data;
+const bandeja = (await req('GET', '/documents/inbox', dir)).data;
 const der = bandeja.find((x) => x.documentoId === doc.id);
-await req('POST', `/derivations/${der.id}/receive`, esp);
-r = await req('POST', `/derivations/${der.id}/attend`, esp, { respuesta: 'Se atendió la solicitud' });
-ok('el especialista atiende', r.status < 300, `status ${r.status}`);
+await req('POST', `/derivations/${der.id}/receive`, dir);
+r = await req('POST', `/derivations/${der.id}/attend`, dir, { respuesta: 'Se atendió la solicitud' });
+ok('el director atiende', r.status < 300, `status ${r.status}`);
 mails = await correosDe(ciudadano, 3);
 ok('al atenderse, el ciudadano recibe "Su trámite fue atendido"', mails.some((m) => /fue atendido/.test(m.asunto)), mails.map((m) => m.asunto).join(' | '));
 r = await req('POST', `/documents/${doc.id}/ready`, sec, { listo: true });

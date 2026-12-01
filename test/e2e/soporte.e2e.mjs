@@ -53,7 +53,6 @@ async function login(email, password = DEMO) {
 }
 
 const sec = (await login('secretaria.infra@drel.local')).token;
-const esp = (await login('especialista.infra@drel.local')).token;
 const secDgp = (await login('secretaria@drel.local')).token;
 const consulta = (await login('consulta@drel.local')).token;
 const mesa = (await login('mesa.partes@drel.local')).token;
@@ -175,11 +174,13 @@ for (const [ruta, cuerpo] of [
 }
 if (admin) {
   const correo = `prueba.${sufijo}@drel.local`;
-  r = await req('POST', '/users', admin, { email: correo, nombres: 'Persona', apellidos: 'De Prueba', rol: 'ESPECIALISTA', areaId: infra.id, password: 'Clave1234' });
+  r = await req('POST', '/users', admin, { email: correo, nombres: 'Persona', apellidos: 'De Prueba', rol: 'SECRETARIA', areaId: infra.id, password: 'Clave1234' });
   ok('el administrador crea un usuario', r.status === 201, `status ${r.status}`);
   const u = r.data;
-  r = await req('POST', '/users', admin, { email: correo, nombres: 'Persona', apellidos: 'Repetida', rol: 'ESPECIALISTA', areaId: infra.id, password: 'Clave1234' });
+  r = await req('POST', '/users', admin, { email: correo, nombres: 'Persona', apellidos: 'Repetida', rol: 'SECRETARIA', areaId: infra.id, password: 'Clave1234' });
   ok('un correo repetido se rechaza', r.status === 409 || r.status === 400, `status ${r.status}`);
+  r = await req('POST', '/users', admin, { email: `especialista.${sufijo}@drel.local`, nombres: 'Ya', apellidos: 'No Existe', rol: 'ESPECIALISTA', areaId: infra.id, password: 'Clave1234' });
+  ok('el perfil de especialista ya no se puede crear', r.status === 400, `status ${r.status}`);
   r = await req('POST', '/users', admin, { email: `debil.${sufijo}@drel.local`, nombres: 'Clave', apellidos: 'Débil', rol: 'CONSULTA', password: '123' });
   ok('una contraseña débil se rechaza', r.status === 400, `status ${r.status}`);
   const nuevo = await login(correo, 'Clave1234');

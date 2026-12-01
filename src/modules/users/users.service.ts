@@ -1,10 +1,11 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { Prisma, RolUsuario } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { validarPassword } from '../auth/auth.service';
+import { MENSAJE_ROL_RETIRADO, ROL_RETIRADO } from '../../common/roles';
 
 const seleccion = {
   id: true,
@@ -41,7 +42,7 @@ export class UsersService {
   /** Lista mínima para selectores (derivar, asignar): cualquier usuario autenticado. */
   opciones() {
     return this.prisma.usuario.findMany({
-      where: { activo: true },
+      where: { activo: true, rol: { not: ROL_RETIRADO } },
       select: { id: true, nombres: true, apellidos: true, rol: true, areaId: true },
       orderBy: [{ apellidos: 'asc' }, { nombres: 'asc' }],
     });
@@ -68,6 +69,10 @@ export class UsersService {
   }
 
   async actualizar(actorId: string, id: string, d: { nombres?: string; apellidos?: string; rol?: RolUsuario; areaId?: string | null; activo?: boolean }) {
+    // Quien tuvo el perfil retirado queda inactivo para siempre: para volver, se crea un usuario con otro perfil
+    if (d.activo === true && (await this.prisma.usuario.findUnique({ where: { id }, select: { rol: true } }))?.rol === ROL_RETIRADO) {
+      throw new BadRequestException(MENSAJE_ROL_RETIRADO);
+    }
     const u = await this.prisma.usuario.update({
       where: { id },
       data: { ...d, areaId: d.areaId === '' ? null : d.areaId },

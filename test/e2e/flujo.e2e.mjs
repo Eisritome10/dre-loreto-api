@@ -47,7 +47,9 @@ async function login(email, password) {
 
 const admin = await login('admin@drel.local', ADMIN_PASSWORD);
 const sec = await login('secretaria@drel.local', DEMO);
-const esp = await login('especialista@drel.local', DEMO);
+// Mesa de Partes hace de destinatario sin facultad de cierre; Consulta, de perfil sin permisos
+const mesa = await login('mesa.partes@drel.local', DEMO);
+const consulta = await login('consulta@drel.local', DEMO);
 const secInfra = await login('secretaria.infra@drel.local', DEMO);
 
 const tipos = (await req('GET', '/document-types', admin)).data;
@@ -56,7 +58,7 @@ const tipoSolicitud = tipos.find((t) => t.codigo === 'SOLICITUD');
 const areas = (await req('GET', '/areas', admin)).data;
 const areaInfra = areas.find((a) => a.codigo === 'OGAIE-EI');
 const usuarios = (await req('GET', '/users/options', admin)).data;
-const espDgp = usuarios.find((u) => u.nombres === 'Especialista' && u.apellidos === 'DGP');
+const mesaUsr = usuarios.find((u) => u.rol === 'MESA_PARTES');
 
 const crearExterno = (asunto, extra = {}) =>
   req('POST', '/documents', sec, { origen: 'EXTERNO', tipoDocumentoId: tipoSolicitud.id, remitente: 'Institución Educativa Prueba', asunto, ...extra });
@@ -65,19 +67,19 @@ const crearExterno = (asunto, extra = {}) =>
 let r = await crearExterno('Solicitud de prueba del flujo completo');
 ok('secretaría registra documento externo', r.status === 201, `status ${r.status}`);
 const d1 = r.data;
-r = await req('POST', `/documents/${d1.id}/derive`, sec, { aUsuarioId: espDgp.id, plazoDias: 3, indicaciones: 'Atender' });
-ok('derivar a especialista', r.status < 300, `status ${r.status}`);
+r = await req('POST', `/documents/${d1.id}/derive`, sec, { aUsuarioId: mesaUsr.id, plazoDias: 3, indicaciones: 'Atender' });
+ok('derivar a una persona', r.status < 300, `status ${r.status}`);
 ok('documento queda DERIVADO', r.data?.estado === 'DERIVADO', r.data?.estado);
 ok('la derivación tiene fecha límite', !!r.data?.derivaciones?.find((x) => x.estado === 'PENDIENTE')?.fechaLimite);
 
-// 2. Bandeja del especialista y acciones
-r = await req('GET', '/documents/inbox', esp);
-ok('especialista ve el documento en su bandeja', r.data?.some((x) => x.documentoId === d1.id));
+// 2. Bandeja del destinatario y acciones
+r = await req('GET', '/documents/inbox', mesa);
+ok('el destinatario ve el documento en su bandeja', r.data?.some((x) => x.documentoId === d1.id));
 const der1 = r.data?.find((x) => x.documentoId === d1.id);
-r = await req('POST', `/derivations/${der1.id}/receive`, esp);
-ok('especialista recibe', r.status < 300, `status ${r.status}`);
-r = await req('POST', `/derivations/${der1.id}/attend`, esp, { respuesta: 'Se respondió con el oficio de prueba' });
-ok('especialista da por atendido', r.status < 300, `status ${r.status}`);
+r = await req('POST', `/derivations/${der1.id}/receive`, mesa);
+ok('el destinatario recibe', r.status < 300, `status ${r.status}`);
+r = await req('POST', `/derivations/${der1.id}/attend`, mesa, { respuesta: 'Se respondió con el oficio de prueba' });
+ok('el destinatario da por atendido', r.status < 300, `status ${r.status}`);
 ok('documento queda ATENDIDO', r.data?.estado === 'ATENDIDO', r.data?.estado);
 
 // 3. Listo para recoger, entrega y consulta pública
@@ -93,9 +95,9 @@ ok('no se reabre un documento entregado', r.status === 400, `status ${r.status}`
 // 4. Retirar derivación no recibida: solo quien derivó (o gestión de cierre)
 r = await crearExterno('Documento para retirar derivación');
 const d2 = r.data;
-r = await req('POST', `/documents/${d2.id}/derive`, sec, { aUsuarioId: espDgp.id, plazoDias: 2 });
+r = await req('POST', `/documents/${d2.id}/derive`, sec, { aUsuarioId: mesaUsr.id, plazoDias: 2 });
 const der2 = r.data?.derivaciones?.find((x) => x.estado === 'PENDIENTE');
-r = await req('POST', `/derivations/${der2.id}/withdraw`, esp, { motivo: 'Intento de retirar ajeno' });
+r = await req('POST', `/derivations/${der2.id}/withdraw`, mesa, { motivo: 'Intento de retirar ajeno' });
 ok('el destinatario NO retira la derivación que recibió', r.status === 403, `status ${r.status}`);
 r = await req('POST', `/derivations/${der2.id}/withdraw`, sec, { motivo: 'Derivado por error a la persona' });
 ok('quien derivó retira la derivación', r.status < 300, `status ${r.status}`);
@@ -109,11 +111,11 @@ r = await req('POST', `/documents/${d3.id}/derive`, sec, { aAreaId: areaInfra.id
 ok('derivar a oficina sin persona', r.status < 300, `status ${r.status}`);
 r = await req('GET', '/documents/inbox', secInfra);
 ok('secretaría de la oficina la ve en bandeja', r.data?.some((x) => x.documentoId === d3.id));
-r = await req('GET', '/documents/inbox', esp);
-ok('especialista NO la ve en bandeja', !r.data?.some((x) => x.documentoId === d3.id));
+r = await req('GET', '/documents/inbox', mesa);
+ok('otra oficina NO la ve en bandeja', !r.data?.some((x) => x.documentoId === d3.id));
 const derArea = (await req('GET', '/documents/inbox', secInfra)).data?.find((x) => x.documentoId === d3.id);
-r = await req('POST', `/derivations/${derArea.id}/receive`, esp);
-ok('especialista no puede recibir lo de la oficina', r.status === 403, `status ${r.status}`);
+r = await req('POST', `/derivations/${derArea.id}/receive`, mesa);
+ok('otra oficina no puede recibir lo de Infraestructura', r.status === 403, `status ${r.status}`);
 
 // 6. Oficio de respuesta vinculado
 r = await req('POST', '/documents', sec, { origen: 'EMITIDO', tipoDocumentoId: tipoOficio.id, destinatario: 'Institución Educativa Prueba', asunto: 'Respuesta de prueba', respondeAId: d1.id });
@@ -135,8 +137,8 @@ r = await req('DELETE', `/feriados/${feriado.id}`, admin);
 ok('admin quita el feriado de prueba', r.status === 204, `status ${r.status}`);
 
 // 9. Numeración: solo administrador; bajar un número exige confirmación
-r = await req('GET', '/numeracion', esp);
-ok('especialista NO ve numeración', r.status === 403, `status ${r.status}`);
+r = await req('GET', '/numeracion', mesa);
+ok('Mesa de Partes NO ve numeración', r.status === 403, `status ${r.status}`);
 r = await req('GET', '/numeracion', admin);
 ok('admin ve las series', r.status === 200);
 const serie = r.data?.[0];
@@ -176,8 +178,8 @@ ok('secretaría da de alta una institución', r.status === 201, `status ${r.stat
 const inst = r.data;
 r = await req('POST', '/instituciones', sec, { tipo: 'PERSONA', nombre: 'Persona Catálogo ' + sufijo, dni: dniPrueba });
 ok('alta de persona con DNI', r.status === 201, `status ${r.status}`);
-r = await req('POST', '/instituciones', esp, { tipo: 'PERSONA', nombre: 'No debe crear', dni: '1' });
-ok('especialista NO da de alta remitentes', r.status === 403 || r.status === 400, `status ${r.status}`);
+r = await req('POST', '/instituciones', consulta, { tipo: 'PERSONA', nombre: 'No debe crear', dni: '12345678' });
+ok('el perfil Consulta NO da de alta remitentes', r.status === 403, `status ${r.status}`);
 r = await req('GET', `/instituciones?q=${encodeURIComponent('catalogo prueba ' + sufijo)}`, sec);
 ok('el autocompletado encuentra la institución', r.data?.some((x) => x.id === inst.id));
 r = await crearExterno('Documento con remitente del catálogo', { institucionId: inst.id, remitente: 'texto libre ignorado' });

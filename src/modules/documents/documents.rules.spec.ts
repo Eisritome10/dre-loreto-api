@@ -7,7 +7,6 @@ describe('reglas de derivación y de listo para recoger', () => {
     expect(tomaDerivacionesDeOficina(RolUsuario.MESA_PARTES)).toBe(true);
     expect(tomaDerivacionesDeOficina(RolUsuario.DIRECTOR)).toBe(true);
     expect(tomaDerivacionesDeOficina(RolUsuario.ADMIN)).toBe(true);
-    expect(tomaDerivacionesDeOficina(RolUsuario.ESPECIALISTA)).toBe(false);
     expect(tomaDerivacionesDeOficina(RolUsuario.CONSULTA)).toBe(false);
   });
 
@@ -26,7 +25,7 @@ describe('retirar derivación y entrega', () => {
   it('solo quien derivó (o la jefatura) retira una derivación no recibida', () => {
     expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), base)).toBe(true);
     expect(puedeRetirarDerivacion(u('otro', RolUsuario.DIRECTOR, 'area-2'), base)).toBe(true);
-    expect(puedeRetirarDerivacion(u('otro', RolUsuario.ESPECIALISTA), base)).toBe(false);
+    expect(puedeRetirarDerivacion(u('otro', RolUsuario.MESA_PARTES), base)).toBe(false);
     expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), { ...base, estado: EstadoDerivacion.RECIBIDA })).toBe(false);
     expect(puedeRetirarDerivacion(u('sec-1', RolUsuario.SECRETARIA), { ...base, esVistoBueno: true })).toBe(false);
   });

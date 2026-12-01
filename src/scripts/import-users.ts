@@ -4,7 +4,7 @@
  *   npm run import:users -- --file usuarios.csv
  *
  * Columnas: email,nombres,apellidos,rol,area[,password]
- *   rol  = ADMIN | SECRETARIA | DIRECTOR | ESPECIALISTA | CONSULTA
+ *   rol  = ADMIN | SECRETARIA | DIRECTOR | MESA_PARTES | CONSULTA
  *   area = código del área (DGP, OGAIE-EI, ...)
  * Si no se indica contraseña se genera una temporal. Todos deben cambiarla al ingresar.
  * Los usuarios que ya existen se omiten.
@@ -15,6 +15,7 @@ import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient, RolUsuario } from '@prisma/client';
+import { MENSAJE_ROL_RETIRADO, ROL_RETIRADO, ROLES_ASIGNABLES } from '../common/roles';
 import { Pool } from 'pg';
 
 async function main() {
@@ -37,7 +38,8 @@ async function main() {
       const rol = col(f, 'rol').toUpperCase() as RolUsuario;
       const area = col(f, 'area').toUpperCase();
       if (!email || !col(f, 'nombres')) continue;
-      if (!Object.values(RolUsuario).includes(rol)) { console.warn(`OMITIDO ${email}: rol "${rol}" no válido`); continue; }
+      if (rol === ROL_RETIRADO) { console.warn(`OMITIDO ${email}: ${MENSAJE_ROL_RETIRADO}`); continue; }
+      if (!ROLES_ASIGNABLES.includes(rol)) { console.warn(`OMITIDO ${email}: rol "${rol}" no válido`); continue; }
       if (area && !areas.has(area)) { console.warn(`OMITIDO ${email}: el área "${area}" no existe`); continue; }
       if (await prisma.usuario.findUnique({ where: { email } })) { console.log(`ya existe  ${email}`); continue; }
       const password = col(f, 'password') || `Tmp${randomBytes(4).toString('hex')}9`;
