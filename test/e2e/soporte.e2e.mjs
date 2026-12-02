@@ -149,8 +149,10 @@ r = await req('POST', `/documents/${P.id}/derive`, sec, { aAreaId: infra.id, pla
 const lim = r.data?.derivaciones?.find((x) => x.estado === 'PENDIENTE')?.fechaLimite;
 ok('un plazo de 5 días hábiles nunca vence en sábado ni domingo', lim && ![0, 6].includes(diaSemana(lim)), fechaCorta(lim));
 if (admin) {
-  const hoy = new Date();
-  const manana = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate() + 1)).toISOString().slice(0, 10);
+  // El servidor cuenta los plazos con la fecha de Lima: "mañana" también tiene que ser la de Lima, no la UTC
+  const hoyLima = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  const [ay, am, ad] = hoyLima.split('-').map(Number);
+  const manana = new Date(Date.UTC(ay, am - 1, ad + 1)).toISOString().slice(0, 10);
   const esFinDeSemana = [0, 6].includes(diaSemana(manana));
   r = await req('POST', '/feriados', admin, { fecha: manana, descripcion: `Feriado de prueba ${sufijo}` });
   const feriado = r.data;
