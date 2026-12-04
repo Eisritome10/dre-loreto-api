@@ -30,6 +30,17 @@ export const puedeRetirarDerivacion = (
     usuario.rol === RolUsuario.DIRECTOR ||
     (usuario.rol === RolUsuario.SECRETARIA && !!usuario.areaId && der.deAreaId === usuario.areaId));
 
+/**
+ * Derivar a otra oficina. Ya no hay especialistas a quienes pasar el trabajo, así que la secretaría atiende
+ * lo que recibe y no lo vuelve a derivar: solo envía los documentos que registró su propia oficina.
+ * Mesa de Partes, la jefatura y el admin sí reparten los documentos entre oficinas.
+ */
+export const puedeDerivarDocumento = (usuario: { rol: RolUsuario; areaId: string | null }, doc: { areaId: string }) =>
+  usuario.rol === RolUsuario.ADMIN ||
+  usuario.rol === RolUsuario.DIRECTOR ||
+  usuario.rol === RolUsuario.MESA_PARTES ||
+  (usuario.rol === RolUsuario.SECRETARIA && !!usuario.areaId && doc.areaId === usuario.areaId);
+
 /** Se entrega al ciudadano un documento ya atendido y marcado como listo, una sola vez. */
 export const puedeEntregarse = (estado: EstadoDocumento, listo: boolean, yaEntregado: boolean) =>
   listo && !yaEntregado && (estado === EstadoDocumento.ATENDIDO || estado === EstadoDocumento.ARCHIVADO);

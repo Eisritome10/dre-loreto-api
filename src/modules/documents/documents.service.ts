@@ -17,6 +17,7 @@ import {
   ABIERTAS,
   ESTADOS_CERRADOS,
   PENDIENTES_O_ESPERA,
+  puedeDerivarDocumento,
   puedeEntregarse,
   puedeMarcarseListo,
   puedeRetirarDerivacion,
@@ -392,6 +393,8 @@ export class DocumentsService {
     const doc = await this.visible(u, id);
     if (ESTADOS_CERRADOS.includes(doc.estado)) throw new BadRequestException(`No se puede derivar un documento ${doc.estado.toLowerCase()}`);
     if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede derivar este documento');
+    if (!puedeDerivarDocumento(u, doc))
+      throw new ForbiddenException('La secretaría atiende los documentos que recibe; no los vuelve a derivar. Si corresponde a otra oficina, devuélvalo a Mesa de Partes.');
     if (!d.aUsuarioId && !d.aAreaId) throw new BadRequestException('Indique a quién se deriva (persona o área)');
 
     let aAreaId = d.aAreaId ?? null;
