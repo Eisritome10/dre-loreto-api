@@ -90,6 +90,10 @@ ok('se genera código de seguimiento', !!A.codigoSeguimiento, A.codigoSeguimient
 ok('se asigna N° de expediente', !!A.numeroExpediente, A.numeroExpediente);
 let d = await situacion(A.id, t.mesa);
 ok('queda DERIVADO a la oficina de Infraestructura', d.estado === 'DERIVADO' && d.derivaciones.some((x) => x.aArea?.codigo === 'OGAIE-EI' && x.estado === 'PENDIENTE'));
+r = await req('POST', `/documents/${A.id}/derive`, t.mesa, { aAreaId: infra.id, plazoDias: 3 });
+ok('derivar otra vez a la misma oficina se rechaza (400)', r.status === 400, `status ${r.status}`);
+d = await situacion(A.id, t.mesa);
+ok('sigue con una sola derivación abierta', d.derivaciones.filter((x) => ['PENDIENTE', 'RECIBIDA'].includes(x.estado)).length === 1);
 
 r = await req('POST', '/documents', t.mesa, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Sin Destino', asunto: 'Sin oficina destino' });
 ok('Mesa de Partes NO puede registrar sin indicar la oficina', r.status === 400, `status ${r.status}`);

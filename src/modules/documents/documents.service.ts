@@ -24,6 +24,7 @@ import {
   ROLES_CIERRE,
   ROLES_GESTION,
   tomaDerivacionesDeOficina,
+  yaDerivadoAlDestino,
 } from './documents.rules';
 import {
   ActualizarDocumentoDto,
@@ -410,6 +411,21 @@ export class DocumentsService {
     }
     const destinoArea = aAreaId ? await this.prisma.area.findUnique({ where: { id: aAreaId }, select: { codigo: true } }) : null;
     const destinoTexto = [destinoPersona, destinoArea?.codigo].filter(Boolean).join(' · ');
+    // Las derivaciones dirigidas a quien deriva (o a su oficina) no cuentan: se cierran al derivar.
+    // Se filtran aquí y no en SQL, donde un aUsuarioId nulo haría desaparecer la fila en el NOT.
+    const esPropia = (x: { aUsuarioId: string | null; aAreaId: string | null }) =>
+      x.aUsuarioId === u.id || (!!u.areaId && tomaDerivacionesDeOficina(u.rol) && x.aUsuarioId === null && x.aAreaId === u.areaId);
+    const abiertas = (
+      await this.prisma.derivacion.findMany({
+        where: { documentoId: id, estado: { in: ABIERTAS } },
+        select: { aAreaId: true, aUsuarioId: true, esVistoBueno: true },
+      })
+    ).filter((x) => !esPropia(x));
+    if (yaDerivadoAlDestino(abiertas, { aAreaId, aUsuarioId: d.aUsuarioId ?? null })) {
+      throw new BadRequestException(
+        `El documento ya está derivado a ${destinoTexto || 'ese destino'} y aún no lo atienden. Si hay que cambiar el plazo o las indicaciones, retire esa derivación y derive de nuevo.`,
+      );
+    }
     const primeraDerivacion = doc.estado === EstadoDocumento.REGISTRADO;
     const plazo = d.plazoDias ?? 3;
     const feriados = await this.feriadosSet();
