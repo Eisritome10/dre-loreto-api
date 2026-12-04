@@ -1,5 +1,5 @@
 import { EstadoDerivacion, EstadoDocumento, RolUsuario } from '@prisma/client';
-import { puedeDerivarDocumento, puedeEntregarse, puedeMarcarseListo, puedeRetirarDerivacion, tomaDerivacionesDeOficina } from './documents.rules';
+import { puedeDerivarDocumento, yaDerivadoAlDestino, puedeEntregarse, puedeMarcarseListo, puedeRetirarDerivacion, tomaDerivacionesDeOficina } from './documents.rules';
 
 describe('reglas de derivación y de listo para recoger', () => {
   it('solo la secretaría, mesa de partes, la dirección y el admin toman lo dirigido a una oficina', () => {
@@ -59,5 +59,19 @@ describe('puedeDerivarDocumento', () => {
   });
   it('quien solo consulta no deriva', () => {
     expect(puedeDerivarDocumento({ rol: RolUsuario.CONSULTA, areaId: 'infra' }, doc)).toBe(false);
+  });
+});
+
+describe('yaDerivadoAlDestino', () => {
+  const abierta = { aAreaId: 'infra', aUsuarioId: null, esVistoBueno: false };
+  it('no deja derivar dos veces a la misma oficina', () => {
+    expect(yaDerivadoAlDestino([abierta], { aAreaId: 'infra', aUsuarioId: null })).toBe(true);
+  });
+  it('permite derivar a otra oficina o a una persona de esa oficina', () => {
+    expect(yaDerivadoAlDestino([abierta], { aAreaId: 'dgp', aUsuarioId: null })).toBe(false);
+    expect(yaDerivadoAlDestino([abierta], { aAreaId: 'infra', aUsuarioId: 'u1' })).toBe(false);
+  });
+  it('los vistos buenos no cuentan como derivación repetida', () => {
+    expect(yaDerivadoAlDestino([{ ...abierta, esVistoBueno: true }], { aAreaId: 'infra', aUsuarioId: null })).toBe(false);
   });
 });

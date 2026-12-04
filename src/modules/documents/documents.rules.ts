@@ -41,6 +41,15 @@ export const puedeDerivarDocumento = (usuario: { rol: RolUsuario; areaId: string
   usuario.rol === RolUsuario.MESA_PARTES ||
   (usuario.rol === RolUsuario.SECRETARIA && !!usuario.areaId && doc.areaId === usuario.areaId);
 
+/**
+ * ¿Ya hay una derivación abierta (sin atender) al mismo destino? Derivar otra vez a la misma oficina o persona
+ * dejaría el documento dos veces en su bandeja. Las derivaciones de quien deriva no cuentan: se cierran al derivar.
+ */
+export const yaDerivadoAlDestino = (
+  abiertas: { aAreaId: string | null; aUsuarioId: string | null; esVistoBueno: boolean }[],
+  destino: { aAreaId: string | null; aUsuarioId: string | null },
+) => abiertas.some((x) => !x.esVistoBueno && x.aAreaId === destino.aAreaId && x.aUsuarioId === destino.aUsuarioId);
+
 /** Se entrega al ciudadano un documento ya atendido y marcado como listo, una sola vez. */
 export const puedeEntregarse = (estado: EstadoDocumento, listo: boolean, yaEntregado: boolean) =>
   listo && !yaEntregado && (estado === EstadoDocumento.ATENDIDO || estado === EstadoDocumento.ARCHIVADO);
