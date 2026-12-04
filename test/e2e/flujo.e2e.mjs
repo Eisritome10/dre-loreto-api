@@ -128,9 +128,10 @@ r = await req('POST', '/documents', sec, { origen: 'EMITIDO', tipoDocumentoId: t
 ok('registrar con persona que firma', r.status === 201 && r.data?.firmadoPor === 'Directora Prueba', `status ${r.status}`);
 
 // 8. Feriados: solo administrador
-r = await req('POST', '/feriados', sec, { fecha: '2026-12-25', descripcion: 'Navidad de prueba' });
+// Fecha lejana: no debe chocar con feriados reales ya cargados en la base
+r = await req('POST', '/feriados', sec, { fecha: '2099-12-24', descripcion: 'Feriado de prueba' });
 ok('secretaría NO crea feriados', r.status === 403, `status ${r.status}`);
-r = await req('POST', '/feriados', admin, { fecha: '2026-12-25', descripcion: 'Navidad de prueba' });
+r = await req('POST', '/feriados', admin, { fecha: '2099-12-24', descripcion: 'Feriado de prueba' });
 ok('admin crea feriado', r.status === 201, `status ${r.status}`);
 const feriado = r.data;
 r = await req('DELETE', `/feriados/${feriado.id}`, admin);

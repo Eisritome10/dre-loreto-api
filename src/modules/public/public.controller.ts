@@ -65,7 +65,6 @@ export class PublicController {
       anio: d.anio,
       fechaIngreso: d.fechaIngreso,
       tipo: d.tipoDocumento.nombre,
-      asunto: d.asunto,
       areaReceptora: d.area.nombre,
       estado: d.estado,
       listoParaRecoger: listo,

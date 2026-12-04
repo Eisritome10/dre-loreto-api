@@ -98,6 +98,7 @@ paso('2. La consulta pública del ciudadano', 'Ciudadano (sin iniciar sesión)',
 r = await req('GET', `/public/consulta?codigo=${A.codigoSeguimiento}`, null);
 ok('el ciudadano ve el estado', !!r.data?.estadoTexto, r.data?.estadoTexto);
 ok('no se expone el remitente ni el correo', !JSON.stringify(r.data).includes('colegio@ejemplo.pe') && !JSON.stringify(r.data).includes('IE Seguimiento Prueba'));
+ok('no se expone el asunto', !!r.data && !('asunto' in r.data) && !JSON.stringify(r.data).includes(A.asunto));
 
 paso('3. La secretaría de Infraestructura ve lo que llegó a su oficina', 'Secretaría de Infraestructura', 'Lo dirigido a una oficina sin persona lo recibe la secretaría de esa oficina. Otras oficinas no lo ven en su bandeja.');
 r = await req('GET', '/documents/inbox', t.secInfra);

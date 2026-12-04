@@ -139,12 +139,17 @@ ok('no sale ningún correo por ese documento', (todos.messages?.length ?? 0) ===
 
 console.log('\n════════ Documento derivado a una oficina: avisa a su secretaría ════════');
 const mesa = await login('mesa.partes');
-r = await req('POST', '/documents', mesa, { origen: 'EXTERNO', tipoDocumentoId: tipos.find((t) => t.codigo === 'SOLICITUD').id, remitente: `Remitente oficina ${sufijo}`, asunto: `Asunto oficina ${sufijo}`, derivarAAreaId: infra.id, plazoDias: 2 });
+const ciudadanoMesa = `ciudadano.mesa.${sufijo}@ejemplo.pe`;
+r = await req('POST', '/documents', mesa, { origen: 'EXTERNO', tipoDocumentoId: tipos.find((t) => t.codigo === 'SOLICITUD').id, remitente: `Remitente oficina ${sufijo}`, asunto: `Asunto oficina ${sufijo}`, derivarAAreaId: infra.id, plazoDias: 2, correoContacto: ciudadanoMesa });
 ok('Mesa de Partes registra y deriva a Infraestructura', r.status === 201, `status ${r.status}`);
 const docOficina = r.data;
 const { m: avisoOficina, recibidos: fs2 } = await esperarCorreo('secretaria.infra@drel.local', `/documentos/${docOficina.id}`);
 ok('la secretaría de la oficina recibe el aviso', !!avisoOficina, fs2.map((m) => m.asunto).slice(0, 2).join(' | '));
 ok('el aviso nombra la oficina y no muestra el asunto', !!avisoOficina && /OGAIE/.test(avisoOficina.texto) && !avisoOficina.texto.includes(`Asunto oficina ${sufijo}`));
+const mm = await correosDe(ciudadanoMesa, 2);
+ok('el ciudadano recibe "Recibimos su trámite" y "en atención" al registrar y derivar en un paso', mm.some((m) => /Recibimos/.test(m.asunto)) && mm.some((m) => /en atención/.test(m.asunto)), mm.map((m) => m.asunto).join(' | '));
+const atn = mm.find((m) => /en atención/.test(m.asunto));
+ok('ese aviso dice la oficina de destino, no Mesa de Partes', !!atn && /Infraestructura/.test(atn.texto) && !/Mesa de Partes/.test(atn.texto));
 
 console.log(fallos === 0 ? '\nTODO OK' : `\n${fallos} FALLO(S)`);
 process.exit(fallos ? 1 : 0);

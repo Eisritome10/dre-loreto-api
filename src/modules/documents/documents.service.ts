@@ -340,6 +340,8 @@ export class DocumentsService {
       return doc;
     });
     this.notif.tramite('REGISTRADO', creado);
+    // Si se derivó en el mismo paso (Mesa de Partes), el ciudadano también sabe a qué oficina pasó
+    if (destino) this.notif.tramite('DERIVADO', { ...creado, area: destino });
     await this.avisarDerivaciones(avisar);
     return creado;
   }
