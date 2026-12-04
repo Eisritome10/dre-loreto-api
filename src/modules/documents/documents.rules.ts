@@ -10,7 +10,7 @@ export const PENDIENTES_O_ESPERA: EstadoDerivacion[] = [...ABIERTAS, EstadoDeriv
 
 /**
  * Una derivación dirigida solo a una oficina (sin persona) la reciben la secretaría, mesa de partes o la jefatura.
- * El especialista solo ve y actúa sobre lo dirigido a él; si no, se le muestra en su bandeja y luego no se puede abrir.
+ * Ya no hay especialistas: la secretaría de la oficina es quien recibe y atiende lo dirigido a la oficina.
  */
 export const tomaDerivacionesDeOficina = (rol: RolUsuario) => ROLES_GESTION.includes(rol);
 

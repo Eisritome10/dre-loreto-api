@@ -18,7 +18,7 @@ const API = process.env.API_URL ?? `http://localhost:${process.env.PORT ?? 3000}
 const WEB = process.env.WEB_URL ?? 'http://localhost:8080';
 const MAIL = process.env.MAILPIT_URL ?? 'http://localhost:8025';
 const PASSWORD = process.env.SEED_DEMO_PASSWORD ?? '';
-const USUARIOS = ['mesa.partes', 'secretaria.infra', 'especialista.infra', 'director', 'secretaria', 'especialista'].map((u) => `${u}@drel.local`);
+const USUARIOS = ['mesa.partes', 'secretaria.infra', 'director', 'secretaria'].map((u) => `${u}@drel.local`);
 
 const ok = (t: string) => console.log(`  ✓ ${t}`);
 let faltas = 0;

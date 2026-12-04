@@ -2,7 +2,7 @@
 
 API del **Sistema de Trámite Documentario de la DRE Loreto**, parte del proyecto de Responsabilidad Social Organizacional (RSO) *"Transformación digital inclusiva"* de la Gerencia de Sistemas de Información.
 
-Reemplaza el control en Excel de la secretaría (registro externo e interno, numeración de oficios, memorandos, informes, requerimientos y resoluciones) por un sistema con numeración sin duplicados, derivación a especialistas, plazos, historial y reportes.
+Reemplaza el control en Excel de la secretaría (registro externo e interno, numeración de oficios, memorandos, informes, requerimientos y resoluciones) por un sistema con numeración sin duplicados, derivación entre oficinas y personas, plazos, historial y reportes.
 
 Stack: NestJS 12 · Prisma 7 · PostgreSQL 17 · JWT · Docker. Frontend: [dre-loreto-frontend](https://github.com/Eisritome10/dre-loreto-frontend).
 
@@ -10,10 +10,10 @@ Stack: NestJS 12 · Prisma 7 · PostgreSQL 17 · JWT · Docker. Frontend: [dre-l
 
 | Problema en el Excel | Cómo lo resuelve el sistema |
 |---|---|
-| Dos especialistas toman el mismo número de oficio | Correlativo atómico por tipo, área y año (`INSERT … ON CONFLICT`) |
+| Dos personas toman el mismo número de oficio | Correlativo atómico por tipo, área y año (`INSERT … ON CONFLICT`) |
 | El mismo oficio registrado varias veces | Aviso de posible duplicado (mismo N° de documento y remitente); se puede confirmar si es otro trámite |
 | Fechas con el año equivocado | La fecha por defecto es la de hoy (Lima) y el año se deduce de ella |
-| Firma física de recepción del especialista | Recepción digital con fecha y hora (`/derivations/:id/receive`) |
+| Firma física de recepción de quien recibe | Recepción digital con fecha y hora (`/derivations/:id/receive`) |
 | No se sabe en qué estado está un trámite | Estados, historial completo y consulta pública sin datos personales |
 | El usuario llama para saber en qué va su trámite | Código de seguimiento, consulta pública, aviso de "listo para recoger" y avisos por correo |
 | Un documento anulado deja huecos en la serie | Anulación con motivo: el número queda registrado y no se reutiliza |
@@ -52,7 +52,6 @@ El seed crea un administrador y, con `SEED_DEMO_USERS=true`, un usuario por perf
 | `admin@drel.local` | ADMIN | DGP |
 | `secretaria@drel.local` | SECRETARIA | DGP |
 | `director@drel.local` | DIRECTOR | DGP |
-| `especialista@drel.local` | ESPECIALISTA | DGP |
 | `consulta@drel.local` | CONSULTA | DGP |
 | `secretaria.infra@drel.local` | SECRETARIA | OGAIE-EI (Infraestructura) |
 | `mesa.partes@drel.local` | MESA_PARTES | MESA-PARTES |
@@ -65,8 +64,9 @@ El seed crea un administrador y, con `SEED_DEMO_USERS=true`, un usuario por perf
 | DIRECTOR | Todo | Registrar, derivar, archivar, anular, reportes y auditoría |
 | MESA_PARTES | Su área y lo derivado a ella | Registrar solo documentos externos (genera el expediente) y derivarlos a la oficina; anular; marcar listo para recoger |
 | SECRETARIA | Su área y lo derivado a ella | Registrar (incluye externos), derivar, circuitos de vistos buenos, numerar al firmar, archivar, anular |
-| ESPECIALISTA | Lo que se le asignó o creó | Recibir, atender, devolver, derivar lo suyo y pedir número de documentos emitidos |
 | CONSULTA | Su área | Solo lectura |
+
+El perfil de **especialista se retiró**: no se puede crear, no recibe derivaciones y quien lo tuvo queda inactivo (su historial se conserva). Lo dirigido a una oficina lo recibe y atiende su secretaría, que puede derivarlo a otra persona de la jefatura o a otra oficina.
 
 ## Modelo de datos
 
@@ -140,7 +140,7 @@ npm run prueba:reiniciar    # borra lo de la prueba y vuelve a cargar los Excel 
 npm run numeracion          # lista las series; con --area/--tipo/--anio/--ultimo ajusta el último número usado
 ```
 
-La guía con los escenarios, el cuestionario y los criterios de aceptación está en `DOCUMENTOS/Guia_Prueba_Usuaria_Infraestructura.docx` del proyecto (no se versiona aquí). Usuarios de prueba adicionales: `especialista.infra@drel.local` (ESPECIALISTA de Infraestructura).
+La guía con los escenarios, el cuestionario y los criterios de aceptación está en `DOCUMENTOS/Guia_Prueba_Usuaria_Infraestructura.docx` del proyecto (no se versiona aquí). Usuario de prueba adicional: `secretaria.infra@drel.local` (SECRETARIA de Infraestructura).
 
 ## Cargar los usuarios reales
 

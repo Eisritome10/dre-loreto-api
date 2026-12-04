@@ -65,7 +65,6 @@ export class PublicController {
       anio: d.anio,
       fechaIngreso: d.fechaIngreso,
       tipo: d.tipoDocumento.nombre,
-      asunto: d.asunto,
       areaReceptora: d.area.nombre,
       estado: d.estado,
       listoParaRecoger: listo,
@@ -75,7 +74,7 @@ export class PublicController {
       entregadoEn: entregado ? d.entregadoEn : null,
       movimientos: d.derivaciones.map((m) => ({
         fecha: m.fecha,
-        descripcion: `Derivado a ${m.aArea?.nombre ?? 'un especialista'}`,
+        descripcion: `Derivado a ${m.aArea?.nombre ?? 'una oficina'}`,
         situacion: ETIQUETA_MOVIMIENTO[m.estado] ?? m.estado,
       })),
     };

@@ -10,6 +10,7 @@ enum RolUsuario {
   ADMIN
   SECRETARIA
   DIRECTOR
+  /// Perfil retirado: ya no se crea ni recibe derivaciones. El valor queda solo por el historial.
   ESPECIALISTA
   CONSULTA
   /// Registra los documentos externos al ingreso, asigna el N° de expediente y los deriva a la oficina

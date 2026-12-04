@@ -1,7 +1,8 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { RolUsuario } from '@prisma/client';
-import { IsBoolean, IsEmail, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { MENSAJE_ROL_RETIRADO, ROLES_ASIGNABLES } from '../../common/roles';
 import { CurrentUser, Roles } from '../../common/decorators';
 import { UsuarioActual } from '../../common/auth.types';
 import { UsersService } from './users.service';
@@ -10,7 +11,7 @@ class CrearUsuarioDto {
   @IsEmail() email: string;
   @IsString() @MinLength(2) nombres: string;
   @IsString() @MinLength(2) apellidos: string;
-  @IsEnum(RolUsuario) rol: RolUsuario;
+  @IsIn(ROLES_ASIGNABLES, { message: MENSAJE_ROL_RETIRADO }) rol: RolUsuario;
   @IsOptional() @IsString() areaId?: string;
   @IsString() password: string;
 }
@@ -18,7 +19,7 @@ class CrearUsuarioDto {
 class ActualizarUsuarioDto {
   @IsOptional() @IsString() @MinLength(2) nombres?: string;
   @IsOptional() @IsString() @MinLength(2) apellidos?: string;
-  @IsOptional() @IsEnum(RolUsuario) rol?: RolUsuario;
+  @IsOptional() @IsIn(ROLES_ASIGNABLES, { message: MENSAJE_ROL_RETIRADO }) rol?: RolUsuario;
   @IsOptional() @IsString() areaId?: string;
   @IsOptional() @IsBoolean() activo?: boolean;
 }

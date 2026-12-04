@@ -12,6 +12,7 @@ import { idsSinTildes } from '../../common/busqueda';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsuarioActual } from '../../common/auth.types';
+import { puedeRecibirDerivaciones } from '../../common/roles';
 import {
   ABIERTAS,
   ESTADOS_CERRADOS,
@@ -110,12 +111,7 @@ export class DocumentsService {
   /** Qué documentos puede ver cada rol. */
   alcance(u: UsuarioActual): Prisma.DocumentoWhereInput {
     if (u.rol === RolUsuario.ADMIN || u.rol === RolUsuario.DIRECTOR) return {};
-    if (u.rol === RolUsuario.ESPECIALISTA) {
-      return {
-        OR: [{ responsableId: u.id }, { creadoPorId: u.id }, { derivaciones: { some: { aUsuarioId: u.id } } }],
-      };
-    }
-    // SECRETARIA, MESA_PARTES y CONSULTA: su área y lo derivado a su área
+    // SECRETARIA, MESA_PARTES y CONSULTA: su área y lo derivado a su área o a ellos
     return {
       OR: [
         { areaId: u.areaId ?? '__sin_area__' },
@@ -219,9 +215,6 @@ export class DocumentsService {
 
   async crear(u: UsuarioActual, d: CrearDocumentoDto) {
     if (u.rol === RolUsuario.CONSULTA) throw new ForbiddenException('Su perfil es de solo consulta');
-    if (d.origen === OrigenDocumento.EXTERNO && u.rol === RolUsuario.ESPECIALISTA) {
-      throw new ForbiddenException('Los documentos externos los registra la secretaría o Mesa de Partes');
-    }
     if (u.rol === RolUsuario.MESA_PARTES && d.origen !== OrigenDocumento.EXTERNO) {
       throw new ForbiddenException('Mesa de Partes solo registra documentos externos');
     }
@@ -347,6 +340,8 @@ export class DocumentsService {
       return doc;
     });
     this.notif.tramite('REGISTRADO', creado);
+    // Si se derivó en el mismo paso (Mesa de Partes), el ciudadano también sabe a qué oficina pasó
+    if (destino) this.notif.tramite('DERIVADO', { ...creado, area: destino });
     await this.avisarDerivaciones(avisar);
     return creado;
   }
@@ -355,9 +350,6 @@ export class DocumentsService {
     const doc = await this.visible(u, id);
     if (doc.estado === EstadoDocumento.ANULADO) throw new BadRequestException('Un documento anulado no se puede modificar');
     if (u.rol === RolUsuario.CONSULTA) throw new ForbiddenException('Su perfil es de solo consulta');
-    if (u.rol === RolUsuario.ESPECIALISTA && doc.creadoPorId !== u.id && doc.responsableId !== u.id) {
-      throw new ForbiddenException('Solo puede modificar documentos suyos');
-    }
     if (d.numeroDocumento !== undefined && d.numeroDocumento.trim() !== (doc.numeroDocumento ?? '') && (doc.correlativo !== null || doc.numeradoEn)) {
       throw new BadRequestException('El número de este documento ya fue asignado y no se modifica. Para corregirlo, anule el documento y registre otro.');
     }
@@ -399,8 +391,7 @@ export class DocumentsService {
   async derivar(u: UsuarioActual, id: string, d: DerivarDto) {
     const doc = await this.visible(u, id);
     if (ESTADOS_CERRADOS.includes(doc.estado)) throw new BadRequestException(`No se puede derivar un documento ${doc.estado.toLowerCase()}`);
-    const puede = ROLES_GESTION.includes(u.rol) || (u.rol === RolUsuario.ESPECIALISTA && doc.responsableId === u.id);
-    if (!puede) throw new ForbiddenException('No puede derivar este documento');
+    if (!ROLES_GESTION.includes(u.rol)) throw new ForbiddenException('No puede derivar este documento');
     if (!d.aUsuarioId && !d.aAreaId) throw new BadRequestException('Indique a quién se deriva (persona o área)');
 
     let aAreaId = d.aAreaId ?? null;
@@ -408,7 +399,7 @@ export class DocumentsService {
     if (d.aUsuarioId) {
       const dest = await this.prisma.usuario.findUnique({ where: { id: d.aUsuarioId } });
       if (!dest || !dest.activo) throw new BadRequestException('El usuario destino no existe o está inactivo');
-      if (dest.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+      if (!puedeRecibirDerivaciones(dest.rol)) throw new BadRequestException('Esa persona no recibe documentos. Derive a la oficina o a su secretaría o jefatura.');
       // Si se indica oficina y persona, la persona debe ser de esa oficina: si no, el trámite queda en un lugar incoherente
       if (d.aAreaId && dest.areaId !== d.aAreaId) throw new BadRequestException('La persona elegida no pertenece a la oficina indicada');
       aAreaId = aAreaId ?? dest.areaId;
@@ -497,7 +488,7 @@ export class DocumentsService {
         if (!p.aUsuarioId) continue;
         const x = personas.find((y) => y.id === p.aUsuarioId);
         if (!x || !x.activo) throw new BadRequestException('Alguna persona del circuito no existe o está inactiva');
-        if (x.rol === RolUsuario.CONSULTA) throw new BadRequestException('El perfil de solo consulta no recibe documentos');
+        if (!puedeRecibirDerivaciones(x.rol)) throw new BadRequestException(`${x.nombres} ${x.apellidos} no recibe documentos: elija a la secretaría, la jefatura o deje la oficina sin persona`);
         if (x.areaId !== p.aAreaId) throw new BadRequestException(`${x.nombres} ${x.apellidos} no pertenece a la oficina de su paso`);
       }
     }
@@ -587,7 +578,7 @@ export class DocumentsService {
     const items = await this.prisma.derivacion.findMany({
       where: {
         estado: { in: ABIERTAS },
-        // Lo dirigido a una oficina sin persona lo toma la secretaría o mesa de partes, no el especialista
+        // Lo dirigido a una oficina sin persona lo toma la secretaría, Mesa de Partes o la jefatura
         OR: [{ aUsuarioId: u.id }, ...(u.areaId && tomaDerivacionesDeOficina(u.rol) ? [{ aUsuarioId: null, aAreaId: u.areaId }] : [])],
         documento: { estado: { notIn: ESTADOS_CERRADOS } },
       },
@@ -755,6 +746,7 @@ export class DocumentsService {
     const der = await this.prisma.derivacion.findUnique({ where: { id: derivacionId } });
     if (!der) throw new NotFoundException('No se encontró la derivación');
     if (der.estado !== EstadoDerivacion.PENDIENTE) throw new BadRequestException('Solo se retira una derivación que aún no fue recibida');
+    if (der.esVistoBueno) throw new BadRequestException('Un visto bueno no se retira: la oficina que lo tiene puede devolverlo, o se anula el documento');
     if (!puedeRetirarDerivacion(u, der)) throw new ForbiddenException('Solo quien derivó o la jefatura de esa oficina puede retirar esta derivación');
     await this.prisma.$transaction(async (tx) => {
       await tx.derivacion.update({

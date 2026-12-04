@@ -4,7 +4,7 @@
  *   npm run test:seguimiento
  *
  * Recorre dos documentos reales contra la API en marcha:
- *   A. Un documento externo que entra por Mesa de Partes y llega a un especialista de Infraestructura.
+ *   A. Un documento externo que entra por Mesa de Partes y llega a la jefatura de otra oficina.
  *   B. Una resolución que pasa por un circuito de vistos buenos y se numera al firmarse.
  * Después prueba las variantes: devolver, retirar, anular, archivar, reabrir, entregar y la consulta pública.
  * Crea documentos de prueba en la base: úselo solo en desarrollo.
@@ -59,11 +59,9 @@ const paso = (titulo, quien, explica) => console.log(`\n■ ${titulo}\n  Quién:
 const t = {
   mesa: await login('mesa.partes'),
   secInfra: await login('secretaria.infra'),
-  espInfra: await login('especialista.infra'),
   sec: await login('secretaria'),
   dir: await login('director'),
   consulta: await login('consulta'),
-  esp: await login('especialista'),
 };
 const admin = process.env.SEED_ADMIN_PASSWORD
   ? (await req('POST', '/auth/login', null, { email: 'admin@drel.local', password: process.env.SEED_ADMIN_PASSWORD })).data?.accessToken
@@ -78,7 +76,6 @@ const persona = (n, a) => usuarios.find((u) => u.nombres === n && u.apellidos ==
 const infra = area('OGAIE-EI');
 const dgp = area('DGP');
 const mesaArea = area('MESA-PARTES');
-const espInfra = usuarios.find((u) => u.areaId === infra.id && u.rol === 'ESPECIALISTA');
 const dirDgp = persona('Director', 'DGP');
 const mesaUsr = usuarios.find((u) => u.rol === 'MESA_PARTES');
 
@@ -101,32 +98,33 @@ paso('2. La consulta pública del ciudadano', 'Ciudadano (sin iniciar sesión)',
 r = await req('GET', `/public/consulta?codigo=${A.codigoSeguimiento}`, null);
 ok('el ciudadano ve el estado', !!r.data?.estadoTexto, r.data?.estadoTexto);
 ok('no se expone el remitente ni el correo', !JSON.stringify(r.data).includes('colegio@ejemplo.pe') && !JSON.stringify(r.data).includes('IE Seguimiento Prueba'));
+ok('no se expone el asunto', !!r.data && !('asunto' in r.data) && !JSON.stringify(r.data).includes(A.asunto));
 
-paso('3. La secretaría de Infraestructura ve lo que llegó a su oficina', 'Secretaría de Infraestructura', 'Lo dirigido a una oficina sin persona lo recibe la secretaría de esa oficina. El especialista todavía no lo ve en su bandeja.');
+paso('3. La secretaría de Infraestructura ve lo que llegó a su oficina', 'Secretaría de Infraestructura', 'Lo dirigido a una oficina sin persona lo recibe la secretaría de esa oficina. Otras oficinas no lo ven en su bandeja.');
 r = await req('GET', '/documents/inbox', t.secInfra);
 const derOficina = r.data?.find((x) => x.documentoId === A.id);
 ok('la secretaría lo ve en su bandeja', !!derOficina);
-r = await req('GET', '/documents/inbox', t.espInfra);
-ok('el especialista NO lo ve todavía', !r.data?.some((x) => x.documentoId === A.id));
+r = await req('GET', '/documents/inbox', t.dir);
+ok('el director (otra oficina) NO lo ve en su bandeja', !r.data?.some((x) => x.documentoId === A.id));
 r = await req('GET', '/documents/inbox', t.sec);
 ok('la secretaría de otra oficina (DGP) NO lo ve', !r.data?.some((x) => x.documentoId === A.id));
 r = await req('POST', `/derivations/${derOficina.id}/receive`, t.secInfra);
 ok('la secretaría recibe (queda la fecha y hora)', r.status < 300, `status ${r.status}`);
 
-paso('4. La secretaría deriva al especialista', 'Secretaría de Infraestructura', 'Al derivar a una persona se cierra su propia derivación y se abre una nueva, con plazo en días hábiles.');
-r = await req('POST', `/documents/${A.id}/derive`, t.secInfra, { aUsuarioId: espInfra.id, plazoDias: 3, indicaciones: 'Atender con prioridad' });
-ok('deriva al especialista', r.status < 300, `status ${r.status}`);
+paso('4. La secretaría deriva a la jefatura de otra oficina', 'Secretaría de Infraestructura', 'Al derivar a una persona se cierra su propia derivación y se abre una nueva, con plazo en días hábiles.');
+r = await req('POST', `/documents/${A.id}/derive`, t.secInfra, { aUsuarioId: dirDgp.id, plazoDias: 3, indicaciones: 'Atender con prioridad' });
+ok('deriva al director de la DGP', r.status < 300, `status ${r.status}`);
 d = await situacion(A.id, t.secInfra);
-ok('queda una sola derivación abierta, la del especialista', d.derivaciones.filter((x) => ['PENDIENTE', 'RECIBIDA'].includes(x.estado)).length === 1);
-ok('el responsable pasa a ser el especialista', d.responsable?.id === espInfra.id);
+ok('queda una sola derivación abierta, la del director', d.derivaciones.filter((x) => ['PENDIENTE', 'RECIBIDA'].includes(x.estado)).length === 1);
+ok('el responsable pasa a ser el director', d.responsable?.id === dirDgp.id);
 
-paso('5. El especialista recibe y atiende', 'Especialista de Infraestructura', 'Recibir deja constancia de fecha y hora; atender cierra la derivación con la respuesta y deja el documento ATENDIDO.');
-r = await req('GET', '/documents/inbox', t.espInfra);
+paso('5. El director recibe y atiende', 'Director de la DGP', 'Recibir deja constancia de fecha y hora; atender cierra la derivación con la respuesta y deja el documento ATENDIDO.');
+r = await req('GET', '/documents/inbox', t.dir);
 const derEsp = r.data?.find((x) => x.documentoId === A.id);
-ok('el especialista lo ve en su bandeja', !!derEsp);
-r = await req('POST', `/derivations/${derEsp.id}/receive`, t.espInfra);
+ok('el director lo ve en su bandeja', !!derEsp);
+r = await req('POST', `/derivations/${derEsp.id}/receive`, t.dir);
 ok('recibe', r.status < 300, `status ${r.status}`);
-r = await req('POST', `/derivations/${derEsp.id}/attend`, t.espInfra, { respuesta: 'Se programó la visita técnica' });
+r = await req('POST', `/derivations/${derEsp.id}/attend`, t.dir, { respuesta: 'Se programó la visita técnica' });
 ok('atiende', r.status < 300 && r.data?.estado === 'ATENDIDO', r.data?.estado);
 await situacion(A.id, t.secInfra);
 
@@ -160,19 +158,21 @@ d = await situacion(B.id, t.secInfra);
 ok('está pendiente de numeración', d.pendienteNumeracion === true);
 
 paso('2. Se arma el circuito de vistos buenos', 'Secretaría de Infraestructura', 'El documento pasa por dos oficinas en orden. La primera queda pendiente; la segunda en espera hasta que la primera dé su visto bueno.');
-// Documentos que el especialista SÍ puede ver (los creó él): así se prueba el permiso de perfil, no la visibilidad
-const G = (await req('POST', '/documents', t.espInfra, { origen: 'EMITIDO', tipoDocumentoId: tipo('OFICIO').id, destinatario: 'Destino', asunto: 'Oficio del especialista' })).data;
-const H = (await req('POST', '/documents', t.espInfra, { origen: 'EMITIDO', tipoDocumentoId: tipoRes.id, destinatario: 'Destino', asunto: 'Resolución del especialista' })).data;
-r = await req('POST', `/documents/${G.id}/route`, t.espInfra, { pasos: [{ aAreaId: dgp.id }, { aAreaId: mesaArea.id }] });
-ok('un especialista NO puede armar circuitos', r.status === 403, `status ${r.status}`);
-r = await req('GET', `/documents/${B.id}`, t.espInfra);
-ok('un especialista NO ve la resolución ajena (404, no revela que existe)', r.status === 404, `status ${r.status}`);
+// Documentos de la DGP que el perfil Consulta SÍ puede ver: así se prueba el permiso de perfil, no la visibilidad
+const G = (await req('POST', '/documents', t.sec, { origen: 'EMITIDO', tipoDocumentoId: tipo('OFICIO').id, destinatario: 'Destino', asunto: 'Oficio de la DGP' })).data;
+const H = (await req('POST', '/documents', t.sec, { origen: 'EMITIDO', tipoDocumentoId: tipoRes.id, destinatario: 'Destino', asunto: 'Resolución de la DGP' })).data;
+r = await req('POST', `/documents/${G.id}/route`, t.consulta, { pasos: [{ aAreaId: dgp.id }, { aAreaId: mesaArea.id }] });
+ok('el perfil Consulta NO puede armar circuitos', r.status === 403, `status ${r.status}`);
+r = await req('GET', `/documents/${B.id}`, t.sec);
+ok('otra oficina (DGP) NO ve la resolución de Infraestructura (404, no revela que existe)', r.status === 404, `status ${r.status}`);
 r = await req('POST', `/documents/${B.id}/route`, t.secInfra, { pasos: [{ aAreaId: dgp.id }] });
 ok('un circuito de una sola oficina se rechaza', r.status === 400, `status ${r.status}`);
 r = await req('POST', `/documents/${B.id}/route`, t.secInfra, { pasos: [{ aAreaId: dgp.id, aUsuarioId: dirDgp.id }, { aAreaId: mesaArea.id, aUsuarioId: mesaUsr.id }], plazoDias: 2 });
 ok('arma el circuito', r.status < 300, `status ${r.status}`);
 d = await situacion(B.id, t.secInfra);
 ok('el primer paso está PENDIENTE y el segundo EN_ESPERA', d.derivaciones.find((x) => x.orden === 1)?.estado === 'PENDIENTE' && d.derivaciones.find((x) => x.orden === 2)?.estado === 'EN_ESPERA');
+r = await req('POST', `/derivations/${d.derivaciones.find((x) => x.orden === 1).id}/withdraw`, t.secInfra, { motivo: 'Intento de retirar un visto bueno' });
+ok('un visto bueno NO se retira, y el mensaje lo explica', r.status === 400 && /visto bueno no se retira/i.test(r.data?.message ?? ''), `status ${r.status}`);
 r = await req('POST', `/documents/${B.id}/number`, t.secInfra);
 ok('no se numera mientras el circuito está abierto', r.status === 400, `status ${r.status}`);
 
@@ -200,8 +200,8 @@ d = await situacion(B.id, t.secInfra);
 ok('el documento queda ATENDIDO', d.estado === 'ATENDIDO');
 
 paso('5. Firma y numeración', 'Secretaría de Infraestructura', 'Una vez firmada, se asigna el número correlativo de la serie, con el año y la sigla de la oficina.');
-r = await req('POST', `/documents/${H.id}/number`, t.espInfra);
-ok('un especialista NO numera ni su propia resolución', r.status === 403, `status ${r.status}`);
+r = await req('POST', `/documents/${H.id}/number`, t.consulta);
+ok('el perfil Consulta NO numera una resolución', r.status === 403, `status ${r.status}`);
 r = await req('POST', `/documents/${B.id}/number`, t.secInfra);
 ok('se asigna el número', r.status < 300 && !!r.data?.numeroDocumento, r.data?.numeroDocumento);
 r = await req('POST', `/documents/${B.id}/number`, t.secInfra);
@@ -212,14 +212,14 @@ ok('ya no está pendiente de numeración', d.pendienteNumeracion === false);
 // ═════════════════════ C. Variantes ═════════════════════
 console.log('\n════════ C. Variantes: devolver, retirar, anular, reabrir ════════');
 
-paso('1. El especialista devuelve un documento', 'Especialista → Secretaría', 'Devolver cierra la derivación como DEVUELTA, el documento vuelve a REGISTRADO y la secretaría lo puede derivar de nuevo.');
+paso('1. El director devuelve un documento', 'Director → Secretaría', 'Devolver cierra la derivación como DEVUELTA, el documento vuelve a REGISTRADO y la secretaría lo puede derivar de nuevo.');
 r = await req('POST', '/documents', t.secInfra, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Devolución Prueba', asunto: 'Documento que se devuelve' });
 const C = r.data;
-r = await req('POST', `/documents/${C.id}/derive`, t.secInfra, { aUsuarioId: espInfra.id, plazoDias: 2 });
-r = await req('GET', '/documents/inbox', t.espInfra);
+r = await req('POST', `/documents/${C.id}/derive`, t.secInfra, { aUsuarioId: dirDgp.id, plazoDias: 2 });
+r = await req('GET', '/documents/inbox', t.dir);
 const dC = r.data?.find((x) => x.documentoId === C.id);
-r = await req('POST', `/derivations/${dC.id}/return`, t.espInfra, { motivo: 'Corresponde a otra oficina' });
-ok('el especialista devuelve', r.status < 300, `status ${r.status}`);
+r = await req('POST', `/derivations/${dC.id}/return`, t.dir, { motivo: 'Corresponde a otra oficina' });
+ok('el director devuelve', r.status < 300, `status ${r.status}`);
 d = await situacion(C.id, t.secInfra);
 ok('queda REGISTRADO y la derivación DEVUELTA', d.estado === 'REGISTRADO' && d.derivaciones.some((x) => x.estado === 'DEVUELTA'));
 r = await req('POST', `/documents/${C.id}/derive`, t.secInfra, { aAreaId: dgp.id, plazoDias: 2 });
@@ -228,8 +228,8 @@ ok('la secretaría lo deriva de nuevo a otra oficina', r.status < 300, `status $
 paso('2. Anular y reabrir', 'Secretaría', 'Anular exige un motivo y es definitivo; un atendido sí se puede reabrir mientras no se haya entregado.');
 r = await req('POST', '/documents', t.secInfra, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Anulación Prueba', asunto: 'Documento que se anula' });
 const E = r.data;
-r = await req('POST', `/documents/${G.id}/annul`, t.espInfra, { motivo: 'Intento sin permiso' });
-ok('un especialista NO anula', r.status === 403, `status ${r.status}`);
+r = await req('POST', `/documents/${G.id}/annul`, t.consulta, { motivo: 'Intento sin permiso' });
+ok('el perfil Consulta NO anula', r.status === 403, `status ${r.status}`);
 r = await req('POST', `/documents/${E.id}/annul`, t.secInfra, { motivo: 'x' });
 ok('anular sin motivo suficiente se rechaza', r.status === 400, `status ${r.status}`);
 r = await req('POST', `/documents/${E.id}/annul`, t.secInfra, { motivo: 'Registrado por error' });
@@ -241,11 +241,11 @@ ok('un anulado NO se deriva', r.status === 400, `status ${r.status}`);
 
 r = await req('POST', '/documents', t.secInfra, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Reabrir Prueba', asunto: 'Documento que se reabre' });
 const F = r.data;
-await req('POST', `/documents/${F.id}/derive`, t.secInfra, { aUsuarioId: espInfra.id, plazoDias: 2 });
-r = await req('GET', '/documents/inbox', t.espInfra);
+await req('POST', `/documents/${F.id}/derive`, t.secInfra, { aUsuarioId: dirDgp.id, plazoDias: 2 });
+r = await req('GET', '/documents/inbox', t.dir);
 const dF = r.data?.find((x) => x.documentoId === F.id);
-await req('POST', `/derivations/${dF.id}/receive`, t.espInfra);
-await req('POST', `/derivations/${dF.id}/attend`, t.espInfra, { respuesta: 'Atendido por error' });
+await req('POST', `/derivations/${dF.id}/receive`, t.dir);
+await req('POST', `/derivations/${dF.id}/attend`, t.dir, { respuesta: 'Atendido por error' });
 r = await req('POST', `/documents/${F.id}/reopen`, t.secInfra, { motivo: 'Faltó adjuntar el sustento' });
 ok('se reabre un atendido no entregado', r.status < 300, `status ${r.status}`);
 d = await situacion(F.id, t.secInfra);
@@ -254,23 +254,30 @@ ok('vuelve a REGISTRADO', d.estado === 'REGISTRADO');
 // ═════════════════════ Coherencia entre persona y oficina ═════════════════════
 console.log('\n════════ Persona y oficina deben coincidir ════════');
 const K = await (async () => (await req('POST', '/documents', t.secInfra, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Coherencia', asunto: 'Prueba de coherencia entre persona y oficina' })).data)();
-r = await req('POST', `/documents/${K.id}/derive`, t.secInfra, { aAreaId: dgp.id, aUsuarioId: espInfra.id, plazoDias: 2 });
-ok('derivar a la DGP con una persona de Infraestructura se rechaza', r.status === 400, `status ${r.status}`);
-r = await req('POST', `/documents/${K.id}/route`, t.secInfra, { pasos: [{ aAreaId: dgp.id, aUsuarioId: espInfra.id }, { aAreaId: mesaArea.id }] });
+r = await req('POST', `/documents/${K.id}/derive`, t.secInfra, { aAreaId: dgp.id, aUsuarioId: mesaUsr.id, plazoDias: 2 });
+ok('derivar a la DGP con una persona de Mesa de Partes se rechaza', r.status === 400, `status ${r.status}`);
+r = await req('POST', `/documents/${K.id}/route`, t.secInfra, { pasos: [{ aAreaId: dgp.id, aUsuarioId: mesaUsr.id }, { aAreaId: mesaArea.id }] });
 ok('un circuito con persona de otra oficina se rechaza', r.status === 400, `status ${r.status}`);
 const consultaUsr = usuarios.find((u) => u.rol === 'CONSULTA');
 r = consultaUsr ? await req('POST', `/documents/${K.id}/derive`, t.secInfra, { aUsuarioId: consultaUsr.id }) : { status: 400 };
 ok('el perfil Consulta no recibe derivaciones', r.status === 400, `status ${r.status}`);
-r = await req('POST', `/documents/${K.id}/derive`, t.secInfra, { aAreaId: infra.id, aUsuarioId: espInfra.id, plazoDias: 2 });
+r = await req('POST', `/documents/${K.id}/derive`, t.secInfra, { aAreaId: dgp.id, aUsuarioId: dirDgp.id, plazoDias: 2 });
 ok('oficina y persona que coinciden sí se aceptan', r.status < 300, `status ${r.status}`);
+if (admin) {
+  const viejo = (await req('GET', '/users', admin)).data.find((u) => u.rol === 'ESPECIALISTA');
+  const L = (await req('POST', '/documents', t.secInfra, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Perfil retirado', asunto: 'Derivar a un especialista que ya no existe' })).data;
+  r = await req('POST', `/documents/${L.id}/derive`, t.secInfra, { aUsuarioId: viejo.id, plazoDias: 2 });
+  ok('no se puede derivar a un especialista (perfil retirado)', r.status === 400, `status ${r.status}`);
+}
 
 // ═════════════════════ D. Quién ve qué ═════════════════════
 console.log('\n════════ D. Visibilidad por perfil y oficina ════════');
 const verlo = async (token, id) => (await req('GET', `/documents/${id}`, token)).status;
 ok('Infraestructura ve su documento A', (await verlo(t.secInfra, A.id)) === 200);
 ok('el director (ve todo) ve el documento A', (await verlo(t.dir, A.id)) === 200);
-ok('la secretaría de la DGP NO ve el documento A', (await verlo(t.sec, A.id)) !== 200, `status ${await verlo(t.sec, A.id)}`);
-ok('el especialista de otra oficina NO ve el documento A', (await verlo(t.esp, A.id)) !== 200, `status ${await verlo(t.esp, A.id)}`);
+ok('la secretaría de la DGP SÍ ve el documento A: se derivó a su oficina', (await verlo(t.sec, A.id)) === 200);
+ok('la secretaría de la DGP NO ve un documento que nunca pasó por su oficina', (await verlo(t.sec, E.id)) !== 200, `status ${await verlo(t.sec, E.id)}`);
+ok('Mesa de Partes NO ve un documento de Infraestructura que no registró', (await verlo(t.mesa, E.id)) !== 200, `status ${await verlo(t.mesa, E.id)}`);
 r = await req('POST', '/documents', t.consulta, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'X', asunto: 'Intento de consulta' });
 ok('el perfil Consulta NO registra', r.status === 403, `status ${r.status}`);
 const J = (await req('POST', '/documents', t.sec, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'IE Visible Consulta', asunto: 'Documento de la DGP' })).data;
