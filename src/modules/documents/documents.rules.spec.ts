@@ -1,5 +1,5 @@
 import { EstadoDerivacion, EstadoDocumento, RolUsuario } from '@prisma/client';
-import { puedeEntregarse, puedeMarcarseListo, puedeRetirarDerivacion, tomaDerivacionesDeOficina } from './documents.rules';
+import { puedeDerivarDocumento, puedeEntregarse, puedeMarcarseListo, puedeRetirarDerivacion, tomaDerivacionesDeOficina } from './documents.rules';
 
 describe('reglas de derivación y de listo para recoger', () => {
   it('solo la secretaría, mesa de partes, la dirección y el admin toman lo dirigido a una oficina', () => {
@@ -41,5 +41,23 @@ describe('retirar derivación y entrega', () => {
     expect(puedeEntregarse(EstadoDocumento.ATENDIDO, false, false)).toBe(false);
     expect(puedeEntregarse(EstadoDocumento.DERIVADO, true, false)).toBe(false);
     expect(puedeEntregarse(EstadoDocumento.ATENDIDO, true, true)).toBe(false);
+  });
+});
+
+describe('puedeDerivarDocumento', () => {
+  const doc = { areaId: 'infra' };
+  it('la secretaría no vuelve a derivar lo que recibió de otra oficina', () => {
+    expect(puedeDerivarDocumento({ rol: RolUsuario.SECRETARIA, areaId: 'infra' }, { areaId: 'mesa' })).toBe(false);
+  });
+  it('la secretaría envía los documentos de su propia oficina', () => {
+    expect(puedeDerivarDocumento({ rol: RolUsuario.SECRETARIA, areaId: 'infra' }, doc)).toBe(true);
+  });
+  it('Mesa de Partes, la jefatura y el admin reparten entre oficinas', () => {
+    for (const rol of [RolUsuario.MESA_PARTES, RolUsuario.DIRECTOR, RolUsuario.ADMIN]) {
+      expect(puedeDerivarDocumento({ rol, areaId: 'otra' }, doc)).toBe(true);
+    }
+  });
+  it('quien solo consulta no deriva', () => {
+    expect(puedeDerivarDocumento({ rol: RolUsuario.CONSULTA, areaId: 'infra' }, doc)).toBe(false);
   });
 });

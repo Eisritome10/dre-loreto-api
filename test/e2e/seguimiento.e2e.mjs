@@ -4,7 +4,7 @@
  *   npm run test:seguimiento
  *
  * Recorre dos documentos reales contra la API en marcha:
- *   A. Un documento externo que entra por Mesa de Partes y llega a la jefatura de otra oficina.
+ *   A. Un documento externo que entra por Mesa de Partes y lo atiende la secretaría de la oficina de destino.
  *   B. Una resolución que pasa por un circuito de vistos buenos y se numera al firmarse.
  * Después prueba las variantes: devolver, retirar, anular, archivar, reabrir, entregar y la consulta pública.
  * Crea documentos de prueba en la base: úselo solo en desarrollo.
@@ -111,20 +111,14 @@ ok('la secretaría de otra oficina (DGP) NO lo ve', !r.data?.some((x) => x.docum
 r = await req('POST', `/derivations/${derOficina.id}/receive`, t.secInfra);
 ok('la secretaría recibe (queda la fecha y hora)', r.status < 300, `status ${r.status}`);
 
-paso('4. La secretaría deriva a la jefatura de otra oficina', 'Secretaría de Infraestructura', 'Al derivar a una persona se cierra su propia derivación y se abre una nueva, con plazo en días hábiles.');
+paso('4. La secretaría NO vuelve a derivar lo que recibió', 'Secretaría de Infraestructura', 'Ya no hay especialistas: la secretaría atiende lo que le llega. Solo envía a otras oficinas los documentos que registró su propia oficina.');
 r = await req('POST', `/documents/${A.id}/derive`, t.secInfra, { aUsuarioId: dirDgp.id, plazoDias: 3, indicaciones: 'Atender con prioridad' });
-ok('deriva al director de la DGP', r.status < 300, `status ${r.status}`);
+ok('derivar lo recibido de Mesa de Partes se rechaza (403)', r.status === 403, `status ${r.status}`);
 d = await situacion(A.id, t.secInfra);
-ok('queda una sola derivación abierta, la del director', d.derivaciones.filter((x) => ['PENDIENTE', 'RECIBIDA'].includes(x.estado)).length === 1);
-ok('el responsable pasa a ser el director', d.responsable?.id === dirDgp.id);
+ok('sigue con una sola derivación abierta, la de su oficina', d.derivaciones.filter((x) => ['PENDIENTE', 'RECIBIDA'].includes(x.estado)).length === 1);
 
-paso('5. El director recibe y atiende', 'Director de la DGP', 'Recibir deja constancia de fecha y hora; atender cierra la derivación con la respuesta y deja el documento ATENDIDO.');
-r = await req('GET', '/documents/inbox', t.dir);
-const derEsp = r.data?.find((x) => x.documentoId === A.id);
-ok('el director lo ve en su bandeja', !!derEsp);
-r = await req('POST', `/derivations/${derEsp.id}/receive`, t.dir);
-ok('recibe', r.status < 300, `status ${r.status}`);
-r = await req('POST', `/derivations/${derEsp.id}/attend`, t.dir, { respuesta: 'Se programó la visita técnica' });
+paso('5. La secretaría atiende', 'Secretaría de Infraestructura', 'Atender cierra la derivación con la respuesta y deja el documento ATENDIDO.');
+r = await req('POST', `/derivations/${derOficina.id}/attend`, t.secInfra, { respuesta: 'Se programó la visita técnica' });
 ok('atiende', r.status < 300 && r.data?.estado === 'ATENDIDO', r.data?.estado);
 await situacion(A.id, t.secInfra);
 
@@ -275,7 +269,8 @@ console.log('\n════════ D. Visibilidad por perfil y oficina ═�
 const verlo = async (token, id) => (await req('GET', `/documents/${id}`, token)).status;
 ok('Infraestructura ve su documento A', (await verlo(t.secInfra, A.id)) === 200);
 ok('el director (ve todo) ve el documento A', (await verlo(t.dir, A.id)) === 200);
-ok('la secretaría de la DGP SÍ ve el documento A: se derivó a su oficina', (await verlo(t.sec, A.id)) === 200);
+ok('la secretaría de la DGP SÍ ve el documento C: se derivó a su oficina', (await verlo(t.sec, C.id)) === 200);
+ok('la secretaría de la DGP NO ve el documento A: lo atendió Infraestructura y nunca pasó por la DGP', (await verlo(t.sec, A.id)) !== 200);
 ok('la secretaría de la DGP NO ve un documento que nunca pasó por su oficina', (await verlo(t.sec, E.id)) !== 200, `status ${await verlo(t.sec, E.id)}`);
 ok('Mesa de Partes NO ve un documento de Infraestructura que no registró', (await verlo(t.mesa, E.id)) !== 200, `status ${await verlo(t.mesa, E.id)}`);
 r = await req('POST', '/documents', t.consulta, { origen: 'EXTERNO', tipoDocumentoId: tipo('SOLICITUD').id, remitente: 'X', asunto: 'Intento de consulta' });
